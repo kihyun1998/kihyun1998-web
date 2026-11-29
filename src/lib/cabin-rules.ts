@@ -136,6 +136,27 @@ export function lightmapsFor({ lighting, domeLights }: CabinLight): { own: Light
   return { own: lighting, layers };
 }
 
+export type LightDrawing<T> = { light: CabinLight; own: T; layers: Partial<Record<Layer, T>> };
+
+export function lightToDraw<T>(
+  asked: CabinLight,
+  drawn: LightDrawing<T>,
+  loaded: Partial<Record<LightmapTag, T>>,
+): LightDrawing<T> {
+  const askedOwn = loaded[asked.lighting];
+  const light: CabinLight = {
+    lighting: askedOwn === undefined ? drawn.light.lighting : asked.lighting,
+    domeLights: asked.domeLights && loaded.dome === undefined ? drawn.light.domeLights : asked.domeLights,
+  };
+  const own = askedOwn ?? drawn.own;
+  const layers: Partial<Record<Layer, T>> = {};
+  for (const layer of lightmapsFor(light).layers) {
+    const map = loaded[layer];
+    if (map !== undefined) layers[layer] = map;
+  }
+  return { light, own, layers };
+}
+
 export type SurfaceTextureEntry = { tile: number; mean: number };
 
 export function surfaceTexture({ tile, mean }: SurfaceTextureEntry): { repeat: number; colorGain: number } {
