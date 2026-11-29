@@ -151,7 +151,7 @@ export function lightToDraw<T>(
   const own = askedOwn ?? drawn.own;
   const layers: Partial<Record<Layer, T>> = {};
   for (const layer of lightmapsFor(light).layers) {
-    const map = loaded[layer];
+    const map = loaded[layer] ?? drawn.layers[layer];
     if (map !== undefined) layers[layer] = map;
   }
   return { light, own, layers };
@@ -163,4 +163,32 @@ export function surfaceTexture({ tile, mean }: SurfaceTextureEntry): { repeat: n
   if (!(tile > 0)) throw new RangeError(`A Cabin surface texture's tile must be positive, not ${tile}.`);
   if (!(mean > 0 && mean <= 1)) throw new RangeError(`A Cabin surface texture's mean must be in (0, 1], not ${mean}.`);
   return { repeat: 1 / tile, colorGain: 1 / mean };
+}
+
+export type Limit = (expire: () => void) => () => void;
+
+export function stalledAsFailed<T>(pending: Promise<T>, limit: Limit, stalled: () => void): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const cancel = limit(() => {
+      if (settled) return;
+      settled = true;
+      stalled();
+      reject(new Error('It did not arrive within the time limit.'));
+    });
+    pending.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        cancel();
+        resolve(value);
+      },
+      (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        cancel();
+        reject(error);
+      },
+    );
+  });
 }

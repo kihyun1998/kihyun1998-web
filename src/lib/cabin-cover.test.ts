@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AVIF_KEY,
   AVIF_PROBE,
@@ -7,6 +7,7 @@ import {
   COVER_GAVE_UP_EVENT,
   COVER_LIMIT_MS,
   FRAME_TEST_KEY,
+  afterVisibleTime,
   avifFor,
   coverScript,
   coverState,
@@ -58,6 +59,28 @@ class ManualClock {
   }
 }
 
+function visibleDocument(hidden: boolean) {
+  const listeners = new Set<EventListenerOrEventListenerObject>();
+  const doc = {
+    hidden,
+    addEventListener: (type: string, listener: EventListenerOrEventListenerObject) => {
+      if (type === 'visibilitychange') listeners.add(listener);
+    },
+    removeEventListener: (type: string, listener: EventListenerOrEventListenerObject) => {
+      if (type === 'visibilitychange') listeners.delete(listener);
+    },
+  };
+  const setHidden = (value: boolean) => {
+    doc.hidden = value;
+    const event = new Event('visibilitychange');
+    for (const listener of [...listeners]) {
+      if (typeof listener === 'function') listener(event);
+      else listener.handleEvent(event);
+    }
+  };
+  return { doc, listeners, setHidden };
+}
+
 type Page = {
   path?: string;
   storage?: Record<string, string> | 'throws';
@@ -88,7 +111,7 @@ function runHeadScript({
   const root = new FakeHtml();
   const clock = new ManualClock(now);
   const dispatched: string[] = [];
-  const listeners = new Set<() => void>();
+  const { doc, listeners, setHidden } = visibleDocument(hidden);
   const contexts = { made: 0 };
   const images: FakeProbeImage[] = [];
   const Image = function () {
@@ -102,14 +125,7 @@ function runHeadScript({
       return storage[key] ?? null;
     },
   };
-  const document = {
-    hidden,
-    addEventListener: (type: string, listener: () => void) => {
-      if (type === 'visibilitychange') listeners.add(listener);
-    },
-    removeEventListener: (type: string, listener: () => void) => {
-      if (type === 'visibilitychange') listeners.delete(listener);
-    },
+  const document = Object.assign(doc, {
     documentElement: root,
     createElement: () => ({
       getContext: (kind: string) => {
@@ -118,7 +134,7 @@ function runHeadScript({
         return kind === 'webgl2' && webgl ? {} : null;
       },
     }),
-  };
+  });
   const window = {
     matchMedia: (query: string) => ({
       matches: query === '(prefers-reduced-motion: reduce)' && reducedMotion,
@@ -145,10 +161,6 @@ function runHeadScript({
     clock.clearTimeout,
     Image,
   );
-  const setHidden = (value: boolean) => {
-    document.hidden = value;
-    for (const listener of [...listeners]) listener();
-  };
   return { root, clock, setHidden, dispatched, listeners, contexts, images };
 }
 
@@ -359,5 +371,60 @@ describe('liftCover and coverState', () => {
 
   it('reads no cover on a page the script left alone', () => {
     expect(coverState(runHeadScript({ webgl: false }).root)).toBe(null);
+  });
+});
+
+describe('afterVisibleTime', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('expires once the limit of visible time has passed, not counting hidden time', () => {
+    const { doc, setHidden } = visibleDocument(false);
+    const expired = vi.fn();
+    afterVisibleTime(doc, 15_000, expired);
+    vi.advanceTimersByTime(10_000);
+    setHidden(true);
+    vi.advanceTimersByTime(60_000);
+    setHidden(false);
+    vi.advanceTimersByTime(4_999);
+    expect(expired).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(expired).toHaveBeenCalledTimes(1);
+  });
+
+  it('never expires once cancelled, and stops listening', () => {
+    const { doc, listeners, setHidden } = visibleDocument(false);
+    const expired = vi.fn();
+    const cancel = afterVisibleTime(doc, 15_000, expired);
+    vi.advanceTimersByTime(14_000);
+    cancel();
+    expect(listeners.size).toBe(0);
+    setHidden(true);
+    setHidden(false);
+    vi.advanceTimersByTime(60_000);
+    expect(expired).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('can be cancelled while the page is hidden, and after it expired', () => {
+    const hidden = visibleDocument(true);
+    const whileHidden = vi.fn();
+    const cancelHidden = afterVisibleTime(hidden.doc, 15_000, whileHidden);
+    cancelHidden();
+    hidden.setHidden(false);
+    vi.advanceTimersByTime(60_000);
+    expect(whileHidden).not.toHaveBeenCalled();
+
+    const shown = visibleDocument(false);
+    const expired = vi.fn();
+    const cancel = afterVisibleTime(shown.doc, 15_000, expired);
+    vi.advanceTimersByTime(15_000);
+    cancel();
+    expect(expired).toHaveBeenCalledTimes(1);
+    expect(shown.listeners.size).toBe(0);
   });
 });
