@@ -9,6 +9,7 @@ import {
   isNear,
   isTap,
   lightmapColorSpace,
+  lightToDraw,
   lightmapsFor,
   orbitAnglesAt,
   surfaceTexture,
@@ -459,6 +460,76 @@ describe('lightmapsFor', () => {
 
   it('reads a committed manifest that lists day, night, the ambient layer and the dome layer', () => {
     expect(Object.keys(manifest.lightmaps).sort()).toEqual(['ambient', 'day', 'dome', 'night']);
+  });
+});
+
+describe('lightToDraw', () => {
+  const dayOff = { lighting: 'day', domeLights: false } as const;
+  const dayOn = { lighting: 'day', domeLights: true } as const;
+  const nightOff = { lighting: 'night', domeLights: false } as const;
+  const nightOn = { lighting: 'night', domeLights: true } as const;
+  const drawnDayOff = { light: dayOff, own: 'day map', layers: {} };
+  const drawnDayOn = { light: dayOn, own: 'day map', layers: { dome: 'dome map' } };
+  const drawnNightOff = { light: nightOff, own: 'night map', layers: { ambient: 'ambient map' } };
+  const drawnNightWithoutAmbient = { light: nightOff, own: 'night map', layers: {} };
+
+  it('draws the light asked for with the maps it needs once they have all loaded', () => {
+    expect(lightToDraw(nightOn, drawnDayOff, { night: 'night map', ambient: 'ambient map', dome: 'dome map' })).toStrictEqual({
+      light: nightOn,
+      own: 'night map',
+      layers: { ambient: 'ambient map', dome: 'dome map' },
+    });
+  });
+
+  it('keeps the dome lights as drawn when the dome layer fails to load', () => {
+    expect(lightToDraw(dayOn, drawnDayOff, { day: 'day map' })).toStrictEqual(drawnDayOff);
+  });
+
+  it('draws a lighting asked with a failed dome layer, keeping the dome lights as drawn', () => {
+    expect(lightToDraw(nightOn, drawnDayOff, { night: 'night map', ambient: 'ambient map' })).toStrictEqual(drawnNightOff);
+  });
+
+  it("keeps the lighting as drawn, from the maps drawn, when the asked lighting's own map fails to load", () => {
+    expect(lightToDraw(nightOff, drawnDayOff, { ambient: 'ambient map' })).toStrictEqual(drawnDayOff);
+  });
+
+  it('applies a dome lights change asked with a failed lighting when the dome layer loaded', () => {
+    expect(lightToDraw(nightOn, drawnDayOff, { ambient: 'ambient map', dome: 'dome map' })).toStrictEqual({
+      light: dayOn,
+      own: 'day map',
+      layers: { dome: 'dome map' },
+    });
+  });
+
+  it('applies switching the dome lights off with a failed lighting, since it needs no file', () => {
+    expect(lightToDraw(nightOff, drawnDayOn, {})).toStrictEqual(drawnDayOff);
+  });
+
+  it('keeps the light as drawn when both the lighting and the dome layer fail to load', () => {
+    expect(lightToDraw(nightOn, drawnDayOff, { ambient: 'ambient map' })).toStrictEqual(drawnDayOff);
+  });
+
+  it('keeps the dome lights on, from the maps drawn, when a lighting change fails', () => {
+    expect(lightToDraw(nightOn, drawnDayOn, { ambient: 'ambient map', dome: 'dome map' })).toStrictEqual(drawnDayOn);
+  });
+
+  it('draws the night without the ambient layer when that layer fails to load', () => {
+    expect(lightToDraw(nightOff, drawnDayOff, { night: 'night map' })).toStrictEqual(drawnNightWithoutAmbient);
+    expect(lightToDraw(nightOn, drawnNightWithoutAmbient, { night: 'night map', dome: 'dome map' })).toStrictEqual({
+      light: nightOn,
+      own: 'night map',
+      layers: { dome: 'dome map' },
+    });
+  });
+
+  it('switches from a night drawn without its ambient layer to the day with the day map alone', () => {
+    expect(lightToDraw(dayOff, drawnNightWithoutAmbient, { day: 'day map' })).toStrictEqual(drawnDayOff);
+  });
+
+  it('draws no layer the light does not need, though its map loaded', () => {
+    expect(lightToDraw(dayOff, drawnNightOff, { day: 'day map', ambient: 'ambient map', dome: 'dome map' })).toStrictEqual(
+      drawnDayOff,
+    );
   });
 });
 

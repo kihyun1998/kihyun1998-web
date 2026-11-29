@@ -15,12 +15,12 @@ import {
   liftCover,
   probeAvif,
 } from '@/lib/cabin-cover';
-import { homeFor, type Home, type Lighting, type StoredHome } from '@/lib/cabin-rules';
+import { homeFor, type CabinLight, type Home, type Lighting, type StoredHome } from '@/lib/cabin-rules';
 import type { Cabin as CabinScene } from '@/lib/cabin-scene';
 import { createClientStore } from '@/lib/client-store';
 import { domeLights as domeLightsStore } from '@/lib/dome-lights';
 import { HOME_SECTION_EVENT, sectionFromHash, shownSection } from '@/lib/home';
-import { isDarkNow, themeStore } from '@/lib/theme';
+import { isDarkNow, setDark, switchThemeThrough, themeStore } from '@/lib/theme';
 import { useLanguage } from '@/components/language';
 
 const HOME_ATTRIBUTE = 'data-home';
@@ -182,25 +182,34 @@ function CabinStage() {
   const router = useRouter();
   const { language } = useLanguage();
   const lighting = useSyncExternalStore(themeStore.subscribe, lightingNow, lightingNow);
-  const domeLights = useSyncExternalStore(domeLightsStore.subscribe, domeLightsStore.get, unknownOnServer) ?? false;
-  const latest = useRef({ language, lighting, domeLights });
+  const latest = useRef({ language, lighting });
   useEffect(() => {
-    latest.current = { language, lighting, domeLights };
+    latest.current = { language, lighting };
+  }, [language, lighting]);
+  useEffect(() => {
     scene.current?.setLanguage(language);
+  }, [language]);
+  useEffect(() => {
     scene.current?.setLighting(lighting);
-    scene.current?.setDomeLights(domeLights);
-  }, [language, lighting, domeLights]);
+  }, [lighting]);
 
   useEffect(() => {
     let left = false;
+    const askDomeLights = (on: boolean) => scene.current?.setDomeLights(on);
+    const showLit = (light: CabinLight) => {
+      if (domeLightsStore.get()?.on !== light.domeLights) {
+        domeLightsStore.set({ on: light.domeLights, ask: askDomeLights });
+      }
+    };
     import('@/lib/cabin-scene')
       .then(({ mountCabin }) => {
         if (left || !stage.current) return;
         scene.current = mountCabin(
           stage.current,
           {
-            onReady: () => {
+            onReady: (light) => {
               liftCover(document.documentElement);
+              showLit(light);
               setReady(true);
             },
             onView: (view) => {
@@ -217,10 +226,14 @@ function CabinStage() {
               giveUp();
             },
             onNavigate: (href) => router.push(href),
-            onDomeLights: domeLightsStore.set,
+            onLit: (light) => {
+              showLit(light);
+              if (light.lighting !== lightingNow()) setDark(light.lighting === 'night');
+            },
           },
           {
             ...latest.current,
+            domeLights: false,
             tab: sectionFromHash(window.location.hash),
             fontFamily: getComputedStyle(document.body).fontFamily,
           },
@@ -254,9 +267,10 @@ function CabinStage() {
     if (!ready) return;
     const root = document.documentElement;
     root.setAttribute(HOME_ATTRIBUTE, 'cabin');
-    domeLightsStore.set(latest.current.domeLights);
+    switchThemeThrough((dark) => scene.current?.setLighting(dark ? 'night' : 'day'));
     return () => {
       root.removeAttribute(HOME_ATTRIBUTE);
+      switchThemeThrough(null);
       domeLightsStore.set(null);
     };
   }, [ready]);

@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from 'react';
 import { Moon, Sun } from 'lucide-react';
-import { isDarkNow, setDark, themeStore } from '@/lib/theme';
+import { isDarkNow, switchTheme, themeStore } from '@/lib/theme';
 
 const unknownOnServer = () => null;
 
@@ -20,7 +20,7 @@ export function ThemeToggle() {
   return (
     <button
       type="button"
-      onClick={() => setDark(!isDarkNow())}
+      onClick={() => switchTheme(!isDarkNow())}
       aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
       className="text-muted-foreground transition-colors hover:text-foreground"
     >

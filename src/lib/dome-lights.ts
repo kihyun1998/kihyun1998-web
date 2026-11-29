@@ -1,3 +1,5 @@
 import { createValueStore } from './client-store';
 
-export const domeLights = createValueStore<boolean | null>(null);
+export type DomeLights = { on: boolean; ask: (on: boolean) => void };
+
+export const domeLights = createValueStore<DomeLights | null>(null);

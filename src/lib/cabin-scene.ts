@@ -11,6 +11,7 @@ import {
   fovFor,
   isNear,
   isTap,
+  lightToDraw,
   lightmapColorSpace,
   lightmapsFor,
   orbitAnglesAt,
@@ -18,6 +19,7 @@ import {
   type Bounds,
   type CabinLight,
   type Layer,
+  type LightDrawing,
   type SurfaceTextureEntry,
   type Lighting,
   type LightmapTag,
@@ -37,12 +39,12 @@ import type { HomeSectionId } from './home';
 import type { Language } from './i18n';
 
 export type CabinEvents = {
-  onReady: () => void;
+  onReady: (light: CabinLight) => void;
   onView: (view: CabinView) => void;
   onFrameTestFailed: () => void;
   onError: (error: unknown) => void;
   onNavigate: (href: string) => void;
-  onDomeLights: (on: boolean) => void;
+  onLit: (light: CabinLight) => void;
 };
 
 export type CabinView = { zoomed: boolean; tab: HomeSectionId };
@@ -147,7 +149,7 @@ const LAMP_GLOW = '#ffd9a6';
 type LightmapEntry = { file: string; scale: number; encoding: string };
 const LIGHTMAPS: Record<LightmapTag, LightmapEntry> = manifest.lightmaps;
 type LoadedLightmap = { texture: THREE.Texture; scale: number };
-type LightMaps = { own: LoadedLightmap; layers: Partial<Record<Layer, LoadedLightmap>> };
+type LoadedLightmaps = Partial<Record<LightmapTag, LoadedLightmap>>;
 
 const LAYER_LIGHTS: Record<Layer, { colour: string; strength: 'ambient' | 'domeLight' }> = {
   ambient: { colour: AMBIENT_COLOUR, strength: 'ambient' },
@@ -570,20 +572,19 @@ function lightmapLoader(load: LoadTexture) {
       light.colorSpace = lightmapColorSpace(entry.encoding);
     }).then((texture) => ({ texture, scale: entry.scale }));
   };
-  return (light: CabinLight): Promise<LightMaps> => {
+  return (light: CabinLight): Promise<LoadedLightmaps> => {
     const { own, layers } = lightmapsFor(light);
-    return Promise.all([
-      lightmap(own),
-      ...layers.map((layer) =>
-        lightmap(layer).catch((error) => {
-          console.error(`The Cabin could not load its ${layer} light; it is drawn without it.`, error);
-          return undefined;
-        }),
+    return Promise.all(
+      [own, ...layers].map((tag) =>
+        lightmap(tag).then(
+          (loaded) => [[tag, loaded]],
+          (error) => {
+            console.error(`The Cabin could not load its ${tag} lightmap.`, error);
+            return [];
+          },
+        ),
       ),
-    ]).then(([own, ...loaded]) => ({
-      own,
-      layers: Object.fromEntries(layers.flatMap((layer, at) => (loaded[at] ? [[layer, loaded[at]]] : []))),
-    }));
+    ).then((entries) => Object.fromEntries(entries.flat()));
   };
 }
 
@@ -631,7 +632,7 @@ function cabinLighting(
   life.add(() => reflection?.dispose());
 
   let litStreet: Lighting | null = null;
-  const light = (which: CabinLight, maps: LightMaps) => {
+  const light = ({ light: which, ...maps }: LightDrawing<LoadedLightmap>) => {
     const look = LOOKS[which.lighting];
     const strength = ({ scale }: LoadedLightmap) => look.light * scale * Math.PI;
     if (litStreet !== which.lighting) {
@@ -1010,6 +1011,11 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
   let ready = false;
   let zoomAsked = from.tab !== null;
   const show = { light: () => {}, language: () => {}, tab: () => {} };
+  const ask = (next: CabinLight) => {
+    if (next.lighting === light.lighting && next.domeLights === light.domeLights) return;
+    light = next;
+    show.light();
+  };
   let probe: (() => CabinProbe) | undefined;
 
   const fail = (error: unknown) => {
@@ -1095,42 +1101,45 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
       new GLTFLoader().setDRACOLoader(draco).loadAsync(ASSETS + manifest.geometry),
       lightmapsOf(first),
     ])
-      .then(([gltf, light]) => {
+      .then(([gltf, loaded]) => {
         if (disposed) {
           disposeTree(gltf.scene);
           return;
         }
-        run(gltf.scene, first, light);
+        const own = loaded[first.lighting];
+        if (!own) throw new Error(`The Cabin could not load its ${first.lighting} lightmap.`);
+        run(gltf.scene, lightToDraw(first, { light: first, own, layers: {} }, loaded));
       })
       .catch(fail);
 
-    function run(cabin: THREE.Object3D, firstLight: CabinLight, firstMaps: LightMaps) {
-      let drawn = firstLight;
+    function run(cabin: THREE.Object3D, firstDrawing: LightDrawing<LoadedLightmap>) {
+      let drawing = firstDrawing;
       let hover: string | null = null;
       let paintCost = 0;
       const screen = cabinScreen(
         renderer,
         from.fontFamily,
-        () => ({ tab, language, lighting: drawn.lighting, hover }),
+        () => ({ tab, language, lighting: drawing.light.lighting, hover }),
         life,
         process.env.NODE_ENV !== 'production' ? (ms) => (paintCost = ms) : undefined,
       );
 
       const dressed = dressCabin(cabin, screen.texture);
       const lights = cabinLighting(dressed.lit, cabinScene, street, pmrem, life, (which) => {
-        drawn = which;
         screen.paint();
+        if (ready) events.onLit(which);
       });
       cabinScene.add(cabin);
       surfaceTiles(dressed.lit, lights.shade, loadTexture, life);
-      lights.light(firstLight, firstMaps);
+      lights.light(firstDrawing);
       show.light = () => {
         const asked = light;
-        lightmapsOf(asked)
-          .then((maps) => {
-            if (!disposed && light === asked && drawn !== asked) lights.light(asked, maps);
-          })
-          .catch((error) => console.error('The Cabin could not load its lightmap.', error));
+        lightmapsOf(asked).then((loaded) => {
+          if (disposed || light !== asked) return;
+          drawing = lightToDraw(asked, drawing, loaded);
+          light = drawing.light;
+          lights.light(drawing);
+        });
       };
       show.light();
       show.language = screen.paint;
@@ -1172,11 +1181,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
             if (pressed) tab = pressed;
             show.tab();
           },
-          pressDome: () => {
-            light = { ...light, domeLights: !light.domeLights };
-            events.onDomeLights(light.domeLights);
-            show.light();
-          },
+          pressDome: () => ask({ ...light, domeLights: !drawing.light.domeLights }),
         },
         life,
       );
@@ -1206,7 +1211,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
           },
           passed: () => {
             ready = true;
-            events.onReady();
+            events.onReady(drawing.light);
             if (zoomAsked) show.tab();
           },
         },
@@ -1215,7 +1220,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
 
       if (process.env.NODE_ENV !== 'production') {
         probe = cabinProbe(
-          { renderer, seat, domes: dressed.domes, zones: screen.zones, tab: () => tab, light: () => drawn },
+          { renderer, seat, domes: dressed.domes, zones: screen.zones, tab: () => tab, light: () => drawing.light },
           () => paintCost,
         );
       }
@@ -1229,16 +1234,8 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
       zoomAsked = true;
       show.tab();
     },
-    setLighting: (next) => {
-      if (light.lighting === next) return;
-      light = { ...light, lighting: next };
-      show.light();
-    },
-    setDomeLights: (on) => {
-      if (light.domeLights === on) return;
-      light = { ...light, domeLights: on };
-      show.light();
-    },
+    setLighting: (lighting) => ask({ ...light, lighting }),
+    setDomeLights: (domeLights) => ask({ ...light, domeLights }),
     setLanguage: (next) => {
       language = next;
       show.language();
