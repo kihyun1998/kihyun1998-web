@@ -3,6 +3,7 @@ import manifest from '../../public/cabin/manifest.json';
 import {
   LAYERS,
   ORBIT_MARGIN,
+  fileAddresses,
   fitOrbit,
   fovFor,
   homeFor,
@@ -618,5 +619,54 @@ describe('stalledAsFailed', () => {
     await expect(waited).rejects.toThrow();
     started[0].expire();
     expect(stalled).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('fileAddresses', () => {
+  it('asks a file that was never left loading at its own address, every time', () => {
+    const addresses = fileAddresses();
+    expect(addresses.ask('light-day.avif').address).toBe('light-day.avif');
+    expect(addresses.ask('light-day.avif').address).toBe('light-day.avif');
+  });
+
+  it('asks a file left loading under a new address from then on, and leaves other files alone', () => {
+    const addresses = fileAddresses();
+    addresses.ask('light-day.avif').leave();
+    expect(addresses.ask('light-day.avif').address).toBe('light-day.avif?retry=1');
+    expect(addresses.ask('light-day.avif').address).toBe('light-day.avif?retry=1');
+    expect(addresses.ask('tile-dash.avif').address).toBe('tile-dash.avif');
+  });
+
+  it('counts the retries up as each new address is left loading in turn', () => {
+    const addresses = fileAddresses();
+    addresses.ask('cabin.glb').leave();
+    addresses.ask('cabin.glb').leave();
+    expect(addresses.ask('cabin.glb').address).toBe('cabin.glb?retry=2');
+  });
+
+  it('keeps the address of a newer ask when an older ask of the file is left after it', () => {
+    const addresses = fileAddresses();
+    const stalled = addresses.ask('light-dome.avif');
+    stalled.leave();
+    addresses.ask('light-dome.avif');
+    stalled.leave();
+    expect(addresses.ask('light-dome.avif').address).toBe('light-dome.avif?retry=1');
+  });
+
+  it('moves the address once however often one ask is left', () => {
+    const addresses = fileAddresses();
+    const asked = addresses.ask('light-night.avif');
+    asked.leave();
+    asked.leave();
+    expect(addresses.ask('light-night.avif').address).toBe('light-night.avif?retry=1');
+  });
+
+  it('never moves a file back to an address already left', () => {
+    const addresses = fileAddresses();
+    const first = addresses.ask('tile-door.avif');
+    first.leave();
+    addresses.ask('tile-door.avif').leave();
+    first.leave();
+    expect(addresses.ask('tile-door.avif').address).toBe('tile-door.avif?retry=2');
   });
 });
