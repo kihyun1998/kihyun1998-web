@@ -192,3 +192,20 @@ export function stalledAsFailed<T>(pending: Promise<T>, limit: Limit, stalled: (
     );
   });
 }
+
+type AskedFile = { address: string; leave: () => void };
+
+export function fileAddresses() {
+  const retries = new Map<string, number>();
+  return {
+    ask: (file: string): AskedFile => {
+      const retry = retries.get(file) ?? 0;
+      return {
+        address: retry ? `${file}?retry=${retry}` : file,
+        leave: () => {
+          if ((retries.get(file) ?? 0) === retry) retries.set(file, retry + 1);
+        },
+      };
+    },
+  };
+}

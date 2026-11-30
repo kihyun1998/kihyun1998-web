@@ -7,6 +7,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import manifest from '../../public/cabin/manifest.json';
 import {
   LAYERS,
+  fileAddresses,
   fitOrbit,
   fovFor,
   isNear,
@@ -88,6 +89,7 @@ export type CabinProbe = {
 };
 
 const ASSETS = '/cabin/';
+const addresses = fileAddresses();
 
 const LIGHTMAP_LIMIT_MS = 15_000;
 
@@ -551,30 +553,36 @@ function dressCabin(cabin: THREE.Object3D, screenTexture: THREE.Texture) {
 
 function textureLoader(renderer: THREE.WebGLRenderer, life: Life) {
   const loading = new Map<string, Promise<THREE.Texture>>();
-  const dropped = new Map<string, number>();
+  const pending = new Map<Promise<THREE.Texture>, () => void>();
+  life.add(() => {
+    for (const leave of pending.values()) leave();
+  });
   const load = (file: string, dress: (texture: THREE.Texture) => void) => {
     const cached = loading.get(file);
     if (cached) return cached;
-    const retry = dropped.get(file);
-    const loaded = new THREE.TextureLoader()
-      .loadAsync(ASSETS + file + (retry ? `?retry=${retry}` : ''))
-      .then((texture) => {
-        texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
-        dress(texture);
-        if (life.disposed) texture.dispose();
-        else life.add(() => texture.dispose());
-        return texture;
-      });
-    loaded.catch(() => {
-      if (loading.get(file) === loaded) loading.delete(file);
+    const asked = addresses.ask(file);
+    const loaded = new THREE.TextureLoader().loadAsync(ASSETS + asked.address).then((texture) => {
+      texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      dress(texture);
+      if (life.disposed) texture.dispose();
+      else life.add(() => texture.dispose());
+      return texture;
     });
+    pending.set(loaded, asked.leave);
+    loaded.then(
+      () => pending.delete(loaded),
+      () => {
+        pending.delete(loaded);
+        if (loading.get(file) === loaded) loading.delete(file);
+      },
+    );
     loading.set(file, loaded);
     return loaded;
   };
   const drop = (file: string, loaded: Promise<THREE.Texture>) => {
     if (loading.get(file) !== loaded) return;
     loading.delete(file);
-    dropped.set(file, (dropped.get(file) ?? 0) + 1);
+    pending.get(loaded)?.();
   };
   return { load, drop };
 }
@@ -1184,7 +1192,9 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
     const cabinScene = new THREE.Scene();
     life.add(() => disposeTree(cabinScene));
 
-    const draco = new DRACOLoader().setDecoderPath(DRACO_GLTF_CONFIG);
+    const downloads = new THREE.LoadingManager();
+    life.add(() => downloads.abort());
+    const draco = new DRACOLoader(downloads).setDecoderPath(DRACO_GLTF_CONFIG);
     life.add(() => draco.dispose());
 
     const textures = textureLoader(renderer, life);
@@ -1192,7 +1202,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
     const askedLightmapsOf = lightmapLoader(stallLimited(textures, life));
     const first = light;
     Promise.all([
-      new GLTFLoader().setDRACOLoader(draco).loadAsync(ASSETS + manifest.geometry),
+      new GLTFLoader(downloads).setDRACOLoader(draco).loadAsync(ASSETS + manifest.geometry),
       lightmapsOf(first),
     ])
       .then(([gltf, loaded]) => {
