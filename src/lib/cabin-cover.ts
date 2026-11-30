@@ -11,6 +11,7 @@ export const COVER_ATTRIBUTE = 'data-cabin';
 export const COVER_GAVE_UP_EVENT = 'cabin-cover-gave-up';
 
 export const COVER_LIMIT_MS = 5000;
+export const STAGE_LIMIT_MS = 15_000;
 
 export type CoverState = 'cover' | 'gave-up' | null;
 
@@ -43,7 +44,7 @@ export function probeAvif(image: ProbeImage, src: string, done: (decodes: boolea
 
 type VisibleDocument = Pick<Document, 'hidden' | 'addEventListener' | 'removeEventListener'>;
 
-function afterVisibleTime(doc: VisibleDocument, limit: number, expire: () => void) {
+export function afterVisibleTime(doc: VisibleDocument, limit: number, expire: () => void): () => void {
   let left = limit;
   let started = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -63,6 +64,11 @@ function afterVisibleTime(doc: VisibleDocument, limit: number, expire: () => voi
   }
   doc.addEventListener('visibilitychange', change);
   change();
+  return function () {
+    doc.removeEventListener('visibilitychange', change);
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  };
 }
 
 export const coverScript = `

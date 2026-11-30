@@ -10,6 +10,8 @@ import {
   CHOICE_KEY,
   COVER_GAVE_UP_EVENT,
   FRAME_TEST_KEY,
+  STAGE_LIMIT_MS,
+  afterVisibleTime,
   avifFor,
   coverState,
   liftCover,
@@ -78,14 +80,18 @@ const startable = () => {
 const canRun = (): boolean | null => (startable() ? decodesAvif() : false);
 
 let late = false;
-let lateSeen = false;
 const notInTime = () => {
-  if (lateSeen) return;
-  lateSeen = true;
   console.warn('The Cabin was not ready in time.');
   late = true;
   liftCover(document.documentElement);
   homeStore.notify();
+};
+
+let coverGaveUpSeen = false;
+const coverGaveUp = () => {
+  if (coverGaveUpSeen) return;
+  coverGaveUpSeen = true;
+  notInTime();
 };
 
 const giveUp = () => {
@@ -128,10 +134,10 @@ export function Cabin() {
 
   useEffect(() => {
     const root = document.documentElement;
-    window.addEventListener(COVER_GAVE_UP_EVENT, notInTime);
-    if (coverState(root) === 'gave-up') notInTime();
+    window.addEventListener(COVER_GAVE_UP_EVENT, coverGaveUp);
+    if (coverState(root) === 'gave-up') coverGaveUp();
     return () => {
-      window.removeEventListener(COVER_GAVE_UP_EVENT, notInTime);
+      window.removeEventListener(COVER_GAVE_UP_EVENT, coverGaveUp);
       liftCover(root);
     };
   }, []);
@@ -178,6 +184,8 @@ function CabinStage() {
   const stage = useRef<HTMLDivElement>(null);
   const scene = useRef<CabinScene | null>(null);
   const [ready, setReady] = useState(false);
+  const [lost, setLost] = useState(false);
+  const waiting = !ready || lost;
   const [zoomed, setZoomed] = useState(false);
   const router = useRouter();
   const { language } = useLanguage();
@@ -230,6 +238,8 @@ function CabinStage() {
               showLit(light);
               if (light.lighting !== lightingNow()) setDark(light.lighting === 'night');
             },
+            onContextLost: () => setLost(true),
+            onContextRestored: () => setLost(false),
           },
           {
             ...latest.current,
@@ -253,6 +263,11 @@ function CabinStage() {
       shownSection.set(null);
     };
   }, [router]);
+
+  useEffect(() => {
+    if (!waiting) return;
+    return afterVisibleTime(document, STAGE_LIMIT_MS, notInTime);
+  }, [waiting]);
 
   useEffect(() => {
     const show = (event: Event) => {
@@ -298,9 +313,9 @@ function CabinStage() {
     <div ref={stage} className="fixed inset-0 z-40 touch-none bg-[#0b0c0e]">
       <p
         role="status"
-        className={`cabin-loading absolute inset-0 z-10 transition-opacity duration-500 ${ready ? 'pointer-events-none opacity-0' : ''}`}
+        className={`cabin-loading absolute inset-0 z-10 transition-opacity duration-500 ${waiting ? '' : 'pointer-events-none opacity-0'}`}
       >
-        {ready ? '' : 'Loading the Cabin…'}
+        {waiting ? 'Loading the Cabin…' : ''}
       </p>
       {zoomed && (
         <button

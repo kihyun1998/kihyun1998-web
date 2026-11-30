@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import manifest from '../../public/cabin/manifest.json';
 import {
   LAYERS,
@@ -12,6 +12,7 @@ import {
   lightToDraw,
   lightmapsFor,
   orbitAnglesAt,
+  stalledAsFailed,
   surfaceTexture,
   type Bounds,
   type Point,
@@ -526,6 +527,15 @@ describe('lightToDraw', () => {
     expect(lightToDraw(dayOff, drawnNightWithoutAmbient, { day: 'day map' })).toStrictEqual(drawnDayOff);
   });
 
+  it('keeps the night with its ambient layer, from the maps drawn, when a switch to the day fails', () => {
+    expect(lightToDraw(dayOff, drawnNightOff, {})).toStrictEqual(drawnNightOff);
+    expect(lightToDraw(dayOn, drawnNightOff, { dome: 'dome map' })).toStrictEqual({
+      light: nightOn,
+      own: 'night map',
+      layers: { ambient: 'ambient map', dome: 'dome map' },
+    });
+  });
+
   it('draws no layer the light does not need, though its map loaded', () => {
     expect(lightToDraw(dayOff, drawnNightOff, { day: 'day map', ambient: 'ambient map', dome: 'dome map' })).toStrictEqual(
       drawnDayOff,
@@ -551,5 +561,62 @@ describe('surfaceTexture', () => {
     expect(() => surfaceTexture({ tile: -1, mean: 0.8 })).toThrow(/tile/);
     expect(() => surfaceTexture({ tile: 0.25, mean: 0 })).toThrow(/mean/);
     expect(() => surfaceTexture({ tile: 0.25, mean: 1.2 })).toThrow(/mean/);
+  });
+});
+
+describe('stalledAsFailed', () => {
+  function manualLimit() {
+    const started: { expire: () => void; cancelled: boolean }[] = [];
+    const limit = (expire: () => void) => {
+      const run = { expire, cancelled: false };
+      started.push(run);
+      return () => {
+        run.cancelled = true;
+      };
+    };
+    return { limit, started };
+  }
+
+  it('fails a wait that has not settled when the limit expires, and says it stalled once', async () => {
+    const { limit, started } = manualLimit();
+    const stalled = vi.fn();
+    const waited = stalledAsFailed(new Promise<string>(() => {}), limit, stalled);
+    expect(started).toHaveLength(1);
+    expect(stalled).not.toHaveBeenCalled();
+    started[0].expire();
+    await expect(waited).rejects.toThrow();
+    expect(stalled).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes on what arrives within the limit and cancels the limit', async () => {
+    const { limit, started } = manualLimit();
+    const stalled = vi.fn();
+    let arrive: (value: string) => void = () => {};
+    const waited = stalledAsFailed(new Promise<string>((resolve) => (arrive = resolve)), limit, stalled);
+    arrive('map');
+    await expect(waited).resolves.toBe('map');
+    expect(started[0].cancelled).toBe(true);
+    expect(stalled).not.toHaveBeenCalled();
+  });
+
+  it('passes on a failure that arrives within the limit, without saying it stalled', async () => {
+    const { limit, started } = manualLimit();
+    const stalled = vi.fn();
+    const waited = stalledAsFailed(Promise.reject(new Error('404')), limit, stalled);
+    await expect(waited).rejects.toThrow('404');
+    expect(started[0].cancelled).toBe(true);
+    expect(stalled).not.toHaveBeenCalled();
+  });
+
+  it('stays failed when what stalled arrives after the limit', async () => {
+    const { limit, started } = manualLimit();
+    const stalled = vi.fn();
+    let arrive: (value: string) => void = () => {};
+    const waited = stalledAsFailed(new Promise<string>((resolve) => (arrive = resolve)), limit, stalled);
+    started[0].expire();
+    arrive('late map');
+    await expect(waited).rejects.toThrow();
+    started[0].expire();
+    expect(stalled).toHaveBeenCalledTimes(1);
   });
 });

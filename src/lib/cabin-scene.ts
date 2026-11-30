@@ -15,6 +15,7 @@ import {
   lightmapColorSpace,
   lightmapsFor,
   orbitAnglesAt,
+  stalledAsFailed,
   surfaceTexture,
   type Bounds,
   type CabinLight,
@@ -23,6 +24,7 @@ import {
   type SurfaceTextureEntry,
   type Lighting,
   type LightmapTag,
+  type Limit,
   type Pressable,
   type PressPoint,
 } from './cabin-rules';
@@ -35,6 +37,7 @@ import {
   type ScreenState,
   type Zone,
 } from './cabin-screen';
+import { afterVisibleTime } from './cabin-cover';
 import type { HomeSectionId } from './home';
 import type { Language } from './i18n';
 
@@ -45,6 +48,8 @@ export type CabinEvents = {
   onError: (error: unknown) => void;
   onNavigate: (href: string) => void;
   onLit: (light: CabinLight) => void;
+  onContextLost: () => void;
+  onContextRestored: () => void;
 };
 
 export type CabinView = { zoomed: boolean; tab: HomeSectionId };
@@ -83,6 +88,8 @@ export type CabinProbe = {
 };
 
 const ASSETS = '/cabin/';
+
+const LIGHTMAP_LIMIT_MS = 15_000;
 
 const EYE_BOUNDS: Bounds = {
   min: { x: -0.61, y: 0.82, z: -0.6 },
@@ -544,24 +551,64 @@ function dressCabin(cabin: THREE.Object3D, screenTexture: THREE.Texture) {
 
 function textureLoader(renderer: THREE.WebGLRenderer, life: Life) {
   const loading = new Map<string, Promise<THREE.Texture>>();
-  return (file: string, dress: (texture: THREE.Texture) => void) => {
-    let loaded = loading.get(file);
-    if (!loaded) {
-      loaded = new THREE.TextureLoader().loadAsync(ASSETS + file).then((texture) => {
+  const dropped = new Map<string, number>();
+  const load = (file: string, dress: (texture: THREE.Texture) => void) => {
+    const cached = loading.get(file);
+    if (cached) return cached;
+    const retry = dropped.get(file);
+    const loaded = new THREE.TextureLoader()
+      .loadAsync(ASSETS + file + (retry ? `?retry=${retry}` : ''))
+      .then((texture) => {
         texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
         dress(texture);
         if (life.disposed) texture.dispose();
         else life.add(() => texture.dispose());
         return texture;
       });
-      loaded.catch(() => loading.delete(file));
-      loading.set(file, loaded);
-    }
+    loaded.catch(() => {
+      if (loading.get(file) === loaded) loading.delete(file);
+    });
+    loading.set(file, loaded);
     return loaded;
   };
+  const drop = (file: string, loaded: Promise<THREE.Texture>) => {
+    if (loading.get(file) !== loaded) return;
+    loading.delete(file);
+    dropped.set(file, (dropped.get(file) ?? 0) + 1);
+  };
+  return { load, drop };
 }
 
-type LoadTexture = ReturnType<typeof textureLoader>;
+type Textures = ReturnType<typeof textureLoader>;
+type LoadTexture = Textures['load'];
+
+function stallLimited(textures: Textures, life: Life): LoadTexture {
+  const limited = new WeakMap<Promise<THREE.Texture>, Promise<THREE.Texture>>();
+  const running = new Set<() => void>();
+  life.add(() => {
+    for (const cancel of running) cancel();
+  });
+  const limit: Limit = (expire) => {
+    const cancel = afterVisibleTime(document, LIGHTMAP_LIMIT_MS, () => {
+      running.delete(cancel);
+      expire();
+    });
+    running.add(cancel);
+    return () => {
+      running.delete(cancel);
+      cancel();
+    };
+  };
+  return (file, dress) => {
+    const loaded = textures.load(file, dress);
+    let waited = limited.get(loaded);
+    if (!waited) {
+      waited = stalledAsFailed(loaded, limit, () => textures.drop(file, loaded));
+      limited.set(loaded, waited);
+    }
+    return waited;
+  };
+}
 
 function lightmapLoader(load: LoadTexture) {
   const lightmap = (tag: LightmapTag): Promise<LoadedLightmap> => {
@@ -595,6 +642,7 @@ function cabinLighting(
   cabinScene: THREE.Scene,
   street: Street,
   pmrem: THREE.PMREMGenerator,
+  isLost: () => boolean,
   life: Life,
   onLit: (light: CabinLight) => void,
 ) {
@@ -630,6 +678,11 @@ function cabinLighting(
   }
   let reflection: THREE.WebGLRenderTarget | null = null;
   life.add(() => reflection?.dispose());
+  const captureReflection = () => {
+    reflection?.dispose();
+    reflection = isLost() ? null : pmrem.fromScene(street.scene, 0.04, 0.1, FAR, { position: REFLECTION_EYE });
+    cabinScene.environment = reflection?.texture ?? null;
+  };
 
   let litStreet: Lighting | null = null;
   const light = ({ light: which, ...maps }: LightDrawing<LoadedLightmap>) => {
@@ -638,9 +691,7 @@ function cabinLighting(
     if (litStreet !== which.lighting) {
       litStreet = which.lighting;
       street.setLighting(which.lighting);
-      reflection?.dispose();
-      reflection = pmrem.fromScene(street.scene, 0.04, 0.1, FAR, { position: REFLECTION_EYE });
-      cabinScene.environment = reflection.texture;
+      captureReflection();
       cabinScene.environmentIntensity = look.reflection;
     }
     for (const material of lit) {
@@ -658,7 +709,13 @@ function cabinLighting(
     }
     onLit(which);
   };
-  return { shade, light };
+  const reflectionOnLoss = {
+    release: () => reflection?.dispose(),
+    recapture: () => {
+      if (litStreet !== null) captureReflection();
+    },
+  };
+  return { shade, light, reflectionOnLoss };
 }
 
 function surfaceTiles(
@@ -935,13 +992,23 @@ function frameLoop(
   };
 
   let frame = 0;
+  let lost = false;
   const tick = (now: number) => {
     const began = performance.now();
     draw(now);
     count++;
-    if (testing || count % GOVERNOR_EVERY === 0) {
-      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-      if (!timed(performance.now() - began)) return;
+    if (gl.isContextLost()) {
+      lost = true;
+    } else {
+      if (lost) {
+        lost = false;
+        costs = [];
+        skip = TEST_WARM_FRAMES;
+      }
+      if (testing || count % GOVERNOR_EVERY === 0) {
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+        if (!timed(performance.now() - began)) return;
+      }
     }
     frame = requestAnimationFrame(tick);
   };
@@ -1048,12 +1115,12 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
     const canvas = renderer.domElement;
     const cleanups: (() => void)[] = [
       () => {
-        renderer.forceContextLoss();
         renderer.dispose();
         canvas.remove();
       },
     ];
     stop = () => {
+      if (!renderer.getContext().isContextLost()) renderer.forceContextLoss();
       for (const cleanup of cleanups.reverse()) cleanup();
       cleanups.length = 0;
     };
@@ -1077,9 +1144,13 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
     container.appendChild(canvas);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const room = new RoomEnvironment();
-    const roomLight = pmrem.fromScene(room, 0.04);
-    room.dispose();
+    const captureRoom = () => {
+      const room = new RoomEnvironment();
+      const captured = pmrem.fromScene(room, 0.04);
+      room.dispose();
+      return captured;
+    };
+    let roomLight = captureRoom();
     life.add(() => {
       roomLight.dispose();
       pmrem.dispose();
@@ -1088,14 +1159,37 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
     life.add(() => disposeTree(street.scene));
     street.scene.environment = roomLight.texture;
 
+    const isLost = () => renderer.getContext().isContextLost();
+    let reflectionOnLoss = { release: () => {}, recapture: () => {} };
+    const lost = () => {
+      if (disposed) return;
+      roomLight.dispose();
+      reflectionOnLoss.release();
+      events.onContextLost();
+    };
+    const restored = () => {
+      if (disposed) return;
+      roomLight = captureRoom();
+      street.scene.environment = roomLight.texture;
+      reflectionOnLoss.recapture();
+      events.onContextRestored();
+    };
+    canvas.addEventListener('webglcontextlost', lost);
+    canvas.addEventListener('webglcontextrestored', restored);
+    life.add(() => {
+      canvas.removeEventListener('webglcontextlost', lost);
+      canvas.removeEventListener('webglcontextrestored', restored);
+    });
+
     const cabinScene = new THREE.Scene();
     life.add(() => disposeTree(cabinScene));
 
     const draco = new DRACOLoader().setDecoderPath(DRACO_GLTF_CONFIG);
     life.add(() => draco.dispose());
 
-    const loadTexture = textureLoader(renderer, life);
-    const lightmapsOf = lightmapLoader(loadTexture);
+    const textures = textureLoader(renderer, life);
+    const lightmapsOf = lightmapLoader(textures.load);
+    const askedLightmapsOf = lightmapLoader(stallLimited(textures, life));
     const first = light;
     Promise.all([
       new GLTFLoader().setDRACOLoader(draco).loadAsync(ASSETS + manifest.geometry),
@@ -1125,16 +1219,17 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
       );
 
       const dressed = dressCabin(cabin, screen.texture);
-      const lights = cabinLighting(dressed.lit, cabinScene, street, pmrem, life, (which) => {
+      const lights = cabinLighting(dressed.lit, cabinScene, street, pmrem, isLost, life, (which) => {
         screen.paint();
         if (ready) events.onLit(which);
       });
       cabinScene.add(cabin);
-      surfaceTiles(dressed.lit, lights.shade, loadTexture, life);
+      surfaceTiles(dressed.lit, lights.shade, textures.load, life);
       lights.light(firstDrawing);
+      reflectionOnLoss = lights.reflectionOnLoss;
       show.light = () => {
         const asked = light;
-        lightmapsOf(asked).then((loaded) => {
+        askedLightmapsOf(asked).then((loaded) => {
           if (disposed || light !== asked) return;
           drawing = lightToDraw(asked, drawing, loaded);
           light = drawing.light;
