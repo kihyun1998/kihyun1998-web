@@ -49,6 +49,7 @@ What every page shares: the root layout (`src/app/layout.tsx`), the header and i
 ## Global styles
 
 - **Keyboard focus is a 2px ring (`:focus-visible`).** The tweakcn default, the ring colour at half opacity with no width, was effectively invisible.
+- **Over the Cabin the ring is white.** One rule sets `--ring` to white for `.site-header` while `data-home="cabin"` and for the `over-cabin` class, which the Cabin's Back control and the Reading Home switch carry (#29); the theme's near-black ring did not show over the dark scene. Measured under "Keyboard and screen readers under the Cabin" in `home-room.md`.
 - **Each top-level block of `<main>` fades and slides up in turn on page load**, 80ms apart. The header and footer are direct children of `<main>` too, so they take part.
 - **Under `prefers-reduced-motion: reduce`, every animation and transition is cut to 0.01ms**: the colour and opacity transitions of links, toggles and hovers, and the entrance.
 - **`cabin-loading` is the look of the Cabin's loading state**, shared by the cover drawn before first paint and the Cabin's own status line. The cover shows while the `<head>` script's mark reads `cover` (`src/lib/cabin-cover.ts`).

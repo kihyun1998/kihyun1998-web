@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, BookOpen, Car } from 'lucide-react';
@@ -17,11 +17,12 @@ import {
   liftCover,
   probeAvif,
 } from '@/lib/cabin-cover';
+import { focusHandoff, focusKeeper } from '@/lib/cabin-focus';
 import { homeFor, type CabinLight, type Home, type Lighting, type StoredHome } from '@/lib/cabin-rules';
 import type { Cabin as CabinScene } from '@/lib/cabin-scene';
 import { createClientStore } from '@/lib/client-store';
 import { domeLights as domeLightsStore } from '@/lib/dome-lights';
-import { HOME_SECTION_EVENT, sectionFromHash, shownSection } from '@/lib/home';
+import { HOME_SECTION_EVENT, sectionFromHash, sectionHref, shownSection } from '@/lib/home';
 import { isDarkNow, setDark, switchThemeThrough, themeStore } from '@/lib/theme';
 import { useLanguage } from '@/components/language';
 
@@ -148,40 +149,75 @@ export function Cabin() {
 }
 
 function Layer({ home }: { home: Home }) {
+  const [handoff] = useState(focusHandoff);
+
   if (home === 'reading-home') {
     return (
-      <button
-        type="button"
+      <Switch
+        key="to-cabin"
+        handoff={handoff}
         onClick={() => {
           late = false;
           write(FRAME_TEST_KEY, null);
           write(CHOICE_KEY, 'cabin');
         }}
-        className={`${switchClass} border border-border bg-background text-muted-foreground hover:text-foreground`}
+        className="border border-border bg-background text-muted-foreground hover:text-foreground"
       >
         <Car className="size-4" aria-hidden />
         Cabin
-      </button>
+      </Switch>
     );
   }
 
   return (
     <>
-      <CabinStage />
-      <button
-        type="button"
+      <CabinStage handoff={handoff} />
+      <Switch
+        key="to-reading-home"
+        handoff={handoff}
         onClick={() => write(CHOICE_KEY, 'reading-home')}
-        className={`${switchClass} bg-black/55 text-white hover:bg-black/75`}
+        className="over-cabin bg-black/55 text-white hover:bg-black/75"
       >
         <BookOpen className="size-4" aria-hidden />
         Reading Home
-      </button>
+      </Switch>
     </>
   );
 }
 
-function CabinStage() {
+type Handoff = ReturnType<typeof focusHandoff>;
+
+function Switch({
+  handoff,
+  onClick,
+  className,
+  children,
+}: {
+  handoff: Handoff;
+  onClick: () => void;
+  className: string;
+  children: ReactNode;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const node = button.current;
+    if (node) handoff.arrive(node);
+    return () => {
+      if (node) handoff.leave(node, document.activeElement);
+    };
+  }, [handoff]);
+
+  return (
+    <button ref={button} type="button" onClick={onClick} className={`${switchClass} ${className}`}>
+      {children}
+    </button>
+  );
+}
+
+function CabinStage({ handoff }: { handoff: Handoff }) {
   const stage = useRef<HTMLDivElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const [keeper] = useState(() => focusKeeper<HTMLElement>());
   const scene = useRef<CabinScene | null>(null);
   const [ready, setReady] = useState(false);
   const [lost, setLost] = useState(false);
@@ -221,6 +257,9 @@ function CabinStage() {
               setReady(true);
             },
             onView: (view) => {
+              if (!view.zoomed && back.current && back.current === document.activeElement) {
+                document.querySelector<HTMLElement>(`.site-header a[href="${sectionHref(view.tab)}"]`)?.focus();
+              }
               setZoomed(view.zoomed);
               shownSection.set(view);
               if (!view.zoomed && window.location.hash) {
@@ -290,15 +329,33 @@ function CabinStage() {
     };
   }, [ready]);
 
+  useLayoutEffect(() => {
+    const node = stage.current;
+    return () => {
+      if (node) handoff.leave(node, document.activeElement);
+    };
+  }, [handoff]);
+
   useEffect(() => {
     const covered = Array.from(document.querySelectorAll<HTMLElement>('main > *')).filter(
       (element) => !(ready && element.classList.contains('site-header')),
     );
+    const active = document.activeElement;
+    keeper.cover(active instanceof HTMLElement ? active : null, covered);
     for (const element of covered) element.inert = true;
+    keeper.giveBack(document.activeElement, document.body);
     return () => {
       for (const element of covered) element.inert = false;
     };
-  }, [ready]);
+  }, [ready, keeper]);
+
+  useEffect(() => () => keeper.giveBack(document.activeElement, document.body), [keeper]);
+
+  useEffect(() => {
+    const moved = (event: FocusEvent) => keeper.moved(event.target);
+    document.addEventListener('focusin', moved);
+    return () => document.removeEventListener('focusin', moved);
+  }, [keeper]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -319,9 +376,10 @@ function CabinStage() {
       </p>
       {zoomed && (
         <button
+          ref={back}
           type="button"
           onClick={() => scene.current?.zoomOut()}
-          className="absolute bottom-4 left-4 z-10 inline-flex items-center sm:left-1/2 sm:-translate-x-1/2 gap-1.5 rounded-full bg-black/55 px-3.5 py-2 text-[13px] font-semibold text-white transition-colors hover:bg-black/75"
+          className="absolute bottom-4 left-4 z-10 inline-flex items-center sm:left-1/2 sm:-translate-x-1/2 gap-1.5 rounded-full bg-black/55 px-3.5 py-2 text-[13px] font-semibold text-white over-cabin transition-colors hover:bg-black/75"
         >
           <ArrowLeft className="size-4" aria-hidden />
           Back
