@@ -233,10 +233,13 @@
     --foreground: #fff;
     --muted-foreground: rgb(255 255 255 / 0.85);
     --border: rgb(255 255 255 / 0.4);
-    --ring: #fff;
     background: linear-gradient(rgb(0 0 0 / 0.5), transparent);
     text-shadow: 0 1px 8px rgb(0 0 0 / 0.6);
     pointer-events: none;
+  }
+  html[data-home='cabin'] .site-header,
+  .over-cabin {
+    --ring: #fff;
   }
   html[data-home='cabin'] .site-header > * {
     pointer-events: auto;
