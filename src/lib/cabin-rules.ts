@@ -170,25 +170,28 @@ export type Limit = (expire: () => void) => () => void;
 export function stalledAsFailed<T>(pending: Promise<T>, limit: Limit, stalled: () => void): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     let settled = false;
-    const cancel = limit(() => {
+    const finish = (act: () => void) => {
       if (settled) return;
       settled = true;
-      stalled();
-      reject(new Error('It did not arrive within the time limit.'));
-    });
+      act();
+    };
+    const cancel = limit(() =>
+      finish(() => {
+        stalled();
+        reject(new Error('It did not arrive within the time limit.'));
+      }),
+    );
     pending.then(
-      (value) => {
-        if (settled) return;
-        settled = true;
-        cancel();
-        resolve(value);
-      },
-      (error: unknown) => {
-        if (settled) return;
-        settled = true;
-        cancel();
-        reject(error);
-      },
+      (value) =>
+        finish(() => {
+          cancel();
+          resolve(value);
+        }),
+      (error: unknown) =>
+        finish(() => {
+          cancel();
+          reject(error);
+        }),
     );
   });
 }
