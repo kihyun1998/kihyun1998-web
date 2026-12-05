@@ -6,6 +6,8 @@ import { isDarkNow, switchTheme, themeStore } from '@/lib/theme';
 
 const unknownOnServer = () => null;
 
+export const THEME_TOGGLE_SELECTOR = '[data-theme-toggle]';
+
 export function ThemeToggle() {
   const isDark = useSyncExternalStore(
     themeStore.subscribe,
@@ -20,6 +22,7 @@ export function ThemeToggle() {
   return (
     <button
       type="button"
+      data-theme-toggle
       onClick={() => switchTheme(!isDarkNow())}
       aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
       className="text-muted-foreground transition-colors hover:text-foreground"
