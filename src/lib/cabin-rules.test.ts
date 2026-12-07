@@ -6,16 +6,20 @@ import {
   fileAddresses,
   fitOrbit,
   fovFor,
+  hasTurned,
   homeFor,
+  isDrag,
   isNear,
   isTap,
   layersFor,
   lightmapColorSpace,
   lightToDraw,
   orbitAnglesAt,
+  showsHint,
   stalledAsFailed,
   surfaceTexture,
   type Bounds,
+  type HintState,
   type Point,
   type Press,
 } from './cabin-rules';
@@ -89,6 +93,32 @@ describe('isTap', () => {
   });
 });
 
+describe('isDrag', () => {
+  it('counts a press that moved past the tap distance as a drag', () => {
+    expect(isDrag({ x: 100, y: 100 }, { x: 104, y: 104 })).toBe(true);
+  });
+
+  it('does not count a press that stayed within the tap distance as a drag', () => {
+    expect(isDrag({ x: 100, y: 100 }, { x: 103, y: 104 })).toBe(false);
+  });
+});
+
+describe('hasTurned', () => {
+  const from = { azimuth: 0.2, polar: 1.5 };
+
+  it('counts a turn around the vertical axis past a milliradian', () => {
+    expect(hasTurned(from, { azimuth: 0.2015, polar: 1.5 })).toBe(true);
+  });
+
+  it('counts a turn up or down past a milliradian', () => {
+    expect(hasTurned(from, { azimuth: 0.2, polar: 1.4985 })).toBe(true);
+  });
+
+  it('does not count angles that differ only by rounding', () => {
+    expect(hasTurned(from, { azimuth: 0.2 + 1e-12, polar: 1.5 - 1e-12 })).toBe(false);
+  });
+});
+
 describe('homeFor', () => {
   const cases = [
     [true, true, false, false, null, 'cabin'],
@@ -147,6 +177,45 @@ describe('homeFor', () => {
       expect(homeFor({ webgl, avif, frameTestFailed, reducedMotion, choice })).toBe(home);
     },
   );
+});
+
+describe('showsHint', () => {
+  const shown: HintState = {
+    ready: true,
+    idlePassed: true,
+    acted: false,
+    actedBefore: false,
+    zoomed: false,
+    lost: false,
+  };
+
+  it('shows the hint once the Cabin is ready and the idle time has passed with no act', () => {
+    expect(showsHint(shown)).toBe(true);
+  });
+
+  it('hides the hint before the Cabin is ready', () => {
+    expect(showsHint({ ...shown, ready: false })).toBe(false);
+  });
+
+  it('hides the hint until the idle time has passed', () => {
+    expect(showsHint({ ...shown, idlePassed: false })).toBe(false);
+  });
+
+  it('hides the hint once the visitor has acted on the scene in this visit', () => {
+    expect(showsHint({ ...shown, acted: true })).toBe(false);
+  });
+
+  it('hides the hint when the visitor acted on the scene on an earlier visit', () => {
+    expect(showsHint({ ...shown, actedBefore: true })).toBe(false);
+  });
+
+  it('hides the hint while the Cabin is zoomed to its Screen', () => {
+    expect(showsHint({ ...shown, zoomed: true })).toBe(false);
+  });
+
+  it('hides the hint while a lost context shows the loading status', () => {
+    expect(showsHint({ ...shown, lost: true })).toBe(false);
+  });
 });
 
 // Where three.js puts the eye for these angles

@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, BookOpen, Car } from 'lucide-react';
+import { ArrowLeft, BookOpen, Car, Move } from 'lucide-react';
 import {
   AVIF_KEY,
   AVIF_PROBE,
@@ -18,7 +18,16 @@ import {
   probeAvif,
 } from '@/lib/cabin-cover';
 import { focusHandoff, focusKeeper } from '@/lib/cabin-focus';
-import { homeFor, type CabinLight, type Home, type Lighting, type StoredHome } from '@/lib/cabin-rules';
+import {
+  ACTED_KEY,
+  HINT_IDLE_MS,
+  homeFor,
+  showsHint,
+  type CabinLight,
+  type Home,
+  type Lighting,
+  type StoredHome,
+} from '@/lib/cabin-rules';
 import type { Cabin as CabinScene } from '@/lib/cabin-scene';
 import { createClientStore } from '@/lib/client-store';
 import { domeLights as domeLightsStore, switchDomeLightsThrough } from '@/lib/dome-lights';
@@ -121,8 +130,9 @@ const homeNow = (): Home | null => {
 
 const unknownOnServer = () => null;
 
-const switchClass =
-  'fixed right-4 bottom-4 z-50 inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[13px] font-semibold transition-colors';
+const pillClass = 'inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[13px] font-semibold';
+
+const switchClass = `fixed right-4 bottom-4 z-50 ${pillClass} transition-colors`;
 
 export function Cabin() {
   const home = useSyncExternalStore(homeStore.subscribe, homeNow, unknownOnServer);
@@ -222,6 +232,9 @@ function CabinStage({ handoff }: { handoff: Handoff }) {
   const [lost, setLost] = useState(false);
   const waiting = !ready || lost;
   const [zoomed, setZoomed] = useState(false);
+  const [acted, setActed] = useState(false);
+  const [actedBefore] = useState(() => read(ACTED_KEY) === 'yes');
+  const [idlePassed, setIdlePassed] = useState(false);
   const router = useRouter();
   const { language } = useLanguage();
   const lighting = useSyncExternalStore(themeStore.subscribe, lightingNow, lightingNow);
@@ -274,6 +287,10 @@ function CabinStage({ handoff }: { handoff: Handoff }) {
             },
             onContextLost: () => setLost(true),
             onContextRestored: () => setLost(false),
+            onFirstAct: () => {
+              write(ACTED_KEY, 'yes');
+              setActed(true);
+            },
           },
           {
             ...latest.current,
@@ -302,6 +319,11 @@ function CabinStage({ handoff }: { handoff: Handoff }) {
     if (!waiting) return;
     return afterVisibleTime(document, STAGE_LIMIT_MS, notInTime);
   }, [waiting]);
+
+  useEffect(() => {
+    if (!ready) return;
+    return afterVisibleTime(document, HINT_IDLE_MS, () => setIdlePassed(true));
+  }, [ready]);
 
   useEffect(() => {
     const show = (event: Event) => {
@@ -372,12 +394,26 @@ function CabinStage({ handoff }: { handoff: Handoff }) {
           ref={back}
           type="button"
           onClick={() => scene.current?.zoomOut()}
-          className="absolute bottom-4 left-4 z-10 inline-flex items-center sm:left-1/2 sm:-translate-x-1/2 gap-1.5 rounded-full bg-black/55 px-3.5 py-2 text-[13px] font-semibold text-white over-cabin transition-colors hover:bg-black/75"
+          className={`absolute bottom-4 left-4 z-10 sm:left-1/2 sm:-translate-x-1/2 ${pillClass} bg-black/55 text-white over-cabin transition-colors hover:bg-black/75`}
         >
           <ArrowLeft className="size-4" aria-hidden />
           Back
         </button>
       )}
+      <Hint shown={showsHint({ ready, idlePassed, acted, actedBefore, zoomed, lost })} fades={!zoomed} />
     </div>
+  );
+}
+
+function Hint({ shown, fades }: { shown: boolean; fades: boolean }) {
+  const [coarse] = useState(() => window.matchMedia('(pointer: coarse)').matches);
+  return (
+    <p
+      aria-hidden
+      className={`pointer-events-none absolute bottom-16 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap ${pillClass} bg-black/55 text-white sm:bottom-4 ${fades ? 'transition-opacity duration-500' : ''} ${shown ? '' : 'opacity-0'}`}
+    >
+      <Move className="size-4" />
+      Drag to look around · {coarse ? 'Tap' : 'Click'} the screen
+    </p>
   );
 }
