@@ -1,16 +1,17 @@
 import type { Metadata } from 'next';
 import { Section, LinkRow } from '@/components/lists';
+import { sectionTitle } from '@/lib/home';
 import { projects, projectsLede } from '@/lib/projects';
 
 export const metadata: Metadata = {
-  title: 'Projects — Ki Hyun Park',
+  title: `${sectionTitle('projects')} — Ki Hyun Park`,
   description: 'Services and applications built by Ki Hyun Park.',
   alternates: { canonical: '/projects' },
 };
 
 export default function ProjectsPage() {
   return (
-    <Section title="Projects" lede={projectsLede}>
+    <Section title={sectionTitle('projects')} lede={projectsLede}>
       {projects.map((project) => (
         <LinkRow
           key={project.href}

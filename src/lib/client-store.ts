@@ -39,3 +39,23 @@ export function createValueStore<T>(initial: T): ValueStore<T> {
     },
   };
 }
+
+export type Switch<T> = {
+  through: (next: ((value: T) => void) | null) => void;
+  ask: (value: T) => boolean;
+};
+
+export function createSwitch<T>(): Switch<T> {
+  let switcher: ((value: T) => void) | null = null;
+
+  return {
+    through(next) {
+      switcher = next;
+    },
+    ask(value) {
+      if (!switcher) return false;
+      switcher(value);
+      return true;
+    },
+  };
+}

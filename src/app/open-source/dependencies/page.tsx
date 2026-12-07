@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { DependencyMap } from '@/components/dependency-map';
 import { BackLink } from '@/components/lists';
+import { sectionTitle } from '@/lib/home';
 import { dependencyGraph } from '@/lib/open-source';
 
 export const metadata: Metadata = {
@@ -23,7 +24,7 @@ export default function DependenciesPage() {
           <DependencyMap graph={dependencyGraph} />
         </div>
       </section>
-      <BackLink href="/open-source">← Open Source</BackLink>
+      <BackLink href="/open-source">{`← ${sectionTitle('open-source')}`}</BackLink>
     </>
   );
 }

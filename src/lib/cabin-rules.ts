@@ -129,11 +129,11 @@ export type LightmapTag = Lighting | Layer;
 
 export type CabinLight = { lighting: Lighting; domeLights: boolean };
 
-export function lightmapsFor({ lighting, domeLights }: CabinLight): { own: Lighting; layers: Layer[] } {
+export function layersFor({ lighting, domeLights }: CabinLight): Layer[] {
   const layers: Layer[] = [];
   if (lighting === 'night') layers.push('ambient');
   if (domeLights) layers.push('dome');
-  return { own: lighting, layers };
+  return layers;
 }
 
 export type LightDrawing<T> = { light: CabinLight; own: T; layers: Partial<Record<Layer, T>> };
@@ -150,7 +150,7 @@ export function lightToDraw<T>(
   };
   const own = askedOwn ?? drawn.own;
   const layers: Partial<Record<Layer, T>> = {};
-  for (const layer of lightmapsFor(light).layers) {
+  for (const layer of layersFor(light)) {
     const map = loaded[layer] ?? drawn.layers[layer];
     if (map !== undefined) layers[layer] = map;
   }

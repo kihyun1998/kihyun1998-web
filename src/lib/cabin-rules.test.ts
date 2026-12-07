@@ -9,9 +9,9 @@ import {
   homeFor,
   isNear,
   isTap,
+  layersFor,
   lightmapColorSpace,
   lightToDraw,
-  lightmapsFor,
   orbitAnglesAt,
   stalledAsFailed,
   surfaceTexture,
@@ -432,30 +432,27 @@ describe('lightmapColorSpace', () => {
   });
 });
 
-describe('lightmapsFor', () => {
+describe('layersFor', () => {
   it('draws the day with the day lightmap alone while the dome lights are off', () => {
-    expect(lightmapsFor({ lighting: 'day', domeLights: false })).toEqual({ own: 'day', layers: [] });
+    expect(layersFor({ lighting: 'day', domeLights: false })).toEqual([]);
   });
 
   it('draws the night with the night lightmap and the ambient layer while the dome lights are off', () => {
-    expect(lightmapsFor({ lighting: 'night', domeLights: false })).toEqual({ own: 'night', layers: ['ambient'] });
+    expect(layersFor({ lighting: 'night', domeLights: false })).toEqual(['ambient']);
   });
 
   it('adds the dome layer to the day while the dome lights are on', () => {
-    expect(lightmapsFor({ lighting: 'day', domeLights: true })).toEqual({ own: 'day', layers: ['dome'] });
+    expect(layersFor({ lighting: 'day', domeLights: true })).toEqual(['dome']);
   });
 
   it('adds the dome layer to the night, beside the ambient layer, while the dome lights are on', () => {
-    expect(lightmapsFor({ lighting: 'night', domeLights: true })).toEqual({
-      own: 'night',
-      layers: ['ambient', 'dome'],
-    });
+    expect(layersFor({ lighting: 'night', domeLights: true })).toEqual(['ambient', 'dome']);
   });
 
   it('names only layers the page knows', () => {
     for (const lighting of ['day', 'night'] as const) {
       for (const domeLights of [false, true]) {
-        for (const layer of lightmapsFor({ lighting, domeLights }).layers) expect(LAYERS).toContain(layer);
+        for (const layer of layersFor({ lighting, domeLights })) expect(LAYERS).toContain(layer);
       }
     }
   });

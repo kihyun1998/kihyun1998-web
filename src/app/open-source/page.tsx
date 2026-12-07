@@ -2,10 +2,11 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { SectionHeading, sectionId } from '@/components/lists';
 import { OpenSourceList } from '@/components/open-source-list';
+import { sectionTitle } from '@/lib/home';
 import { openSourceLede, openSourceRows } from '@/lib/open-source';
 
 export const metadata: Metadata = {
-  title: 'Open Source — Ki Hyun Park',
+  title: `${sectionTitle('open-source')} — Ki Hyun Park`,
   description:
     'Open-source packages by Ki Hyun Park across Flutter, Rust, and npm.',
   alternates: { canonical: '/open-source' },
@@ -13,9 +14,9 @@ export const metadata: Metadata = {
 
 export default function OpenSourcePage() {
   return (
-    <section aria-labelledby={sectionId('Open Source')} className="mt-16">
+    <section aria-labelledby={sectionId(sectionTitle('open-source'))} className="mt-16">
       <SectionHeading
-        title="Open Source"
+        title={sectionTitle('open-source')}
         lede={openSourceLede}
         aside={
           <Link

@@ -1,5 +1,11 @@
-import { createValueStore } from './client-store';
+import { createSwitch, createValueStore } from './client-store';
 
-export type DomeLights = { on: boolean; ask: (on: boolean) => void };
+export const domeLights = createValueStore<boolean | null>(null);
 
-export const domeLights = createValueStore<DomeLights | null>(null);
+const domeLightsSwitch = createSwitch<boolean>();
+
+export const switchDomeLightsThrough = domeLightsSwitch.through;
+
+export function switchDomeLights(on: boolean) {
+  domeLightsSwitch.ask(on);
+}
