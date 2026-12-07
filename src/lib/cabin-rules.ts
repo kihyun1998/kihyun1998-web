@@ -7,11 +7,23 @@ export type PressPoint = { x: number; y: number; at: number; on: Pressable | nul
 
 export type Press = { start: PressPoint; end: PressPoint };
 
+export function isDrag(start: { x: number; y: number }, end: { x: number; y: number }): boolean {
+  return Math.hypot(end.x - start.x, end.y - start.y) > TAP_MAX_MOVE_PX;
+}
+
+export const TURN_MIN_RAD = 0.001;
+
+export type OrbitAngles = { azimuth: number; polar: number };
+
+export function hasTurned(from: OrbitAngles, to: OrbitAngles): boolean {
+  return Math.abs(to.azimuth - from.azimuth) > TURN_MIN_RAD || Math.abs(to.polar - from.polar) > TURN_MIN_RAD;
+}
+
 export function isTap({ start, end }: Press): boolean {
   return (
     start.on !== null &&
     start.on === end.on &&
-    Math.hypot(end.x - start.x, end.y - start.y) <= TAP_MAX_MOVE_PX &&
+    !isDrag(start, end) &&
     end.at - start.at <= TAP_MAX_HOLD_MS
   );
 }
@@ -34,6 +46,25 @@ export function homeFor(visitor: Visitor): Home {
   if (!visitor.webgl || !visitor.avif || visitor.frameTestFailed) return 'reading-home';
   if (visitor.choice !== null) return visitor.choice;
   return visitor.reducedMotion ? 'reading-home' : 'cabin';
+}
+
+export const HINT_IDLE_MS = 3000;
+
+export const ACTED_KEY = 'cabin-acted';
+
+export type HintState = {
+  ready: boolean;
+  idlePassed: boolean;
+  acted: boolean;
+  actedBefore: boolean;
+  zoomed: boolean;
+  lost: boolean;
+};
+
+export function showsHint(state: HintState): boolean {
+  return (
+    state.ready && state.idlePassed && !state.acted && !state.actedBefore && !state.zoomed && !state.lost
+  );
 }
 
 export type Point = { x: number; y: number; z: number };

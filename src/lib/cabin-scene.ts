@@ -10,6 +10,8 @@ import {
   fileAddresses,
   fitOrbit,
   fovFor,
+  hasTurned,
+  isDrag,
   isNear,
   isTap,
   layersFor,
@@ -26,6 +28,7 @@ import {
   type Lighting,
   type LightmapTag,
   type Limit,
+  type OrbitAngles,
   type Pressable,
   type PressPoint,
 } from './cabin-rules';
@@ -51,6 +54,7 @@ export type CabinEvents = {
   onLit: (light: CabinLight) => void;
   onContextLost: () => void;
   onContextRestored: () => void;
+  onFirstAct: () => void;
 };
 
 export type CabinView = { zoomed: boolean; tab: HomeSectionId };
@@ -867,12 +871,14 @@ function cabinInput(
   domes: THREE.Mesh[],
   zones: () => Zone[],
   zoomed: () => boolean,
+  orbit: () => OrbitAngles,
   on: {
     zoomOut: () => void;
     hover: (key: string | null) => void;
     navigate: (href: string) => void;
     press: (tab: HomeSectionId | null) => void;
     pressDome: () => void;
+    firstAct: () => void;
   },
   life: Life,
 ) {
@@ -900,16 +906,30 @@ function cabinInput(
       zone: uv ? zoneAt(zones(), uv.x * SCREEN_WIDTH, uv.y * SCREEN_HEIGHT) : null,
     };
   };
+  let acted = false;
+  const act = () => {
+    if (acted) return;
+    acted = true;
+    on.firstAct();
+  };
   let pressed: PressPoint | null = null;
+  let turnedFrom: OrbitAngles = orbit();
   const down = (event: PointerEvent) => {
     pressed = event.isPrimary && event.button === 0 ? pointAt(event).press : null;
+    turnedFrom = orbit();
   };
+  const turnedBy = (start: PressPoint, event: PointerEvent) =>
+    !zoomed() && isDrag(start, { x: event.clientX, y: event.clientY }) && hasTurned(turnedFrom, orbit());
   const up = (event: PointerEvent) => {
     const start = pressed;
     pressed = null;
     if (!start) return;
     const { press, zone } = pointAt(event);
-    if (!isTap({ start, end: press })) return;
+    if (!isTap({ start, end: press })) {
+      if (turnedBy(start, event)) act();
+      return;
+    }
+    act();
     if (press.on === 'dome') {
       on.pressDome();
       return;
@@ -925,7 +945,10 @@ function cabinInput(
     pressed = null;
   };
   const move = (event: PointerEvent) => {
-    if (pressed) return;
+    if (pressed) {
+      if (turnedBy(pressed, event)) act();
+      return;
+    }
     const { press, zone } = pointAt(event);
     on.hover(zone?.key ?? null);
     canvas.style.cursor =
@@ -1255,6 +1278,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
         dressed.domes,
         screen.zones,
         seat.zoomed,
+        () => ({ azimuth: seat.controls.getAzimuthalAngle(), polar: seat.controls.getPolarAngle() }),
         {
           zoomOut,
           hover: (key) => {
@@ -1268,6 +1292,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
             show.tab();
           },
           pressDome: () => ask({ ...light, domeLights: !drawing.light.domeLights }),
+          firstAct: events.onFirstAct,
         },
         life,
       );
