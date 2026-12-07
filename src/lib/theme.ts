@@ -1,4 +1,4 @@
-import { createClientStore } from './client-store';
+import { createClientStore, createSwitch } from './client-store';
 
 const STORAGE_KEY = 'theme';
 
@@ -14,13 +14,10 @@ export function setDark(dark: boolean) {
   themeStore.notify();
 }
 
-let switcher: ((dark: boolean) => void) | null = null;
+const themeSwitch = createSwitch<boolean>();
 
-export function switchThemeThrough(next: ((dark: boolean) => void) | null) {
-  switcher = next;
-}
+export const switchThemeThrough = themeSwitch.through;
 
 export function switchTheme(dark: boolean) {
-  if (switcher) switcher(dark);
-  else setDark(dark);
+  if (!themeSwitch.ask(dark)) setDark(dark);
 }

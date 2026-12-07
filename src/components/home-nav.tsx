@@ -2,9 +2,25 @@
 
 import { useSyncExternalStore } from 'react';
 import Link from 'next/link';
-import { HOME_SECTIONS, HOME_SECTION_EVENT, sectionHref, shownSection } from '@/lib/home';
+import { HOME_SECTIONS, HOME_SECTION_EVENT, sectionHref, shownSection, type HomeSectionId } from '@/lib/home';
 
 const noneOnServer = () => null;
+
+const links = new Map<HomeSectionId, HTMLAnchorElement>();
+
+const linkRefs = new Map(
+  HOME_SECTIONS.map(({ id }) => [
+    id,
+    (node: HTMLAnchorElement) => {
+      links.set(id, node);
+      return () => {
+        if (links.get(id) === node) links.delete(id);
+      };
+    },
+  ]),
+);
+
+export const focusSectionLink = (id: HomeSectionId) => links.get(id)?.focus();
 
 export function HomeNav() {
   const shown = useSyncExternalStore(shownSection.subscribe, shownSection.get, noneOnServer);
@@ -13,6 +29,7 @@ export function HomeNav() {
       {HOME_SECTIONS.map(({ id, title }) => (
         <Link
           key={id}
+          ref={linkRefs.get(id)}
           href={sectionHref(id)}
           aria-current={shown === id ? 'true' : undefined}
           onClick={(event) => {

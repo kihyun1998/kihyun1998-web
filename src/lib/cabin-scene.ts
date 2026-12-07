@@ -12,9 +12,9 @@ import {
   fovFor,
   isNear,
   isTap,
+  layersFor,
   lightToDraw,
   lightmapColorSpace,
-  lightmapsFor,
   orbitAnglesAt,
   stalledAsFailed,
   surfaceTexture,
@@ -57,7 +57,6 @@ export type CabinView = { zoomed: boolean; tab: HomeSectionId };
 
 export type CabinStart = {
   lighting: Lighting;
-  domeLights: boolean;
   language: Language;
   tab: HomeSectionId | null;
   fontFamily: string;
@@ -398,28 +397,30 @@ function buildStreet(): Street {
 // environment's diffuse light and that turn the lightmap's texel into light.
 const ENVIRONMENT_DIFFUSE = 'iblIrradiance += getIBLIrradiance( geometryNormal );';
 const LIGHTMAP_LIGHT = 'vec3 lightMapIrradiance = lightMapTexel.rgb * lightMapIntensity;';
-const layerUniforms = (layer: Layer) => {
+const LAYER_SLOTS = LAYERS.map((layer) => {
   const name = `cabin${layer[0].toUpperCase()}${layer.slice(1)}`;
-  return { map: `${name}Map`, light: `${name}Light` };
-};
+  return { layer, mapName: `${name}Map`, lightName: `${name}Light` };
+});
 const CABIN_LIGHT_CHUNK = THREE.ShaderChunk.lights_fragment_maps
   .replace(ENVIRONMENT_DIFFUSE, '')
   .replace(
     LIGHTMAP_LIGHT,
-    `vec3 lightMapIrradiance = sRGBTransferEOTF( sRGBTransferEOTF( lightMapTexel ) ).rgb * lightMapIntensity${LAYERS.map((layer) => {
-      const { map, light } = layerUniforms(layer);
-      return `\n      + sRGBTransferEOTF( sRGBTransferEOTF( texture2D( ${map}, vLightMapUv ) ) ).rgb * ${light}`;
-    }).join('')};`,
+    `vec3 lightMapIrradiance = sRGBTransferEOTF( sRGBTransferEOTF( lightMapTexel ) ).rgb * lightMapIntensity${LAYER_SLOTS.map(
+      ({ mapName, lightName }) =>
+        `\n      + sRGBTransferEOTF( sRGBTransferEOTF( texture2D( ${mapName}, vLightMapUv ) ) ).rgb * ${lightName}`,
+    ).join('')};`,
   );
-const CABIN_LIGHT_UNIFORMS = LAYERS.map((layer) => {
-  const { map, light } = layerUniforms(layer);
-  return `uniform sampler2D ${map};\nuniform vec3 ${light};\n`;
-}).join('');
+const CABIN_LIGHT_UNIFORMS = LAYER_SLOTS.map(
+  ({ mapName, lightName }) => `uniform sampler2D ${mapName};\nuniform vec3 ${lightName};\n`,
+).join('');
 
-type LayerUniforms = Record<string, { value: THREE.Texture } | { value: THREE.Color }>;
+type LayerUniforms = (typeof LAYER_SLOTS)[number] & { map: { value: THREE.Texture }; light: { value: THREE.Color } };
 
-function cabinLight(shader: ShaderParts, layers: LayerUniforms) {
-  Object.assign(shader.uniforms, layers);
+function cabinLight(shader: ShaderParts, layers: readonly LayerUniforms[]) {
+  for (const { mapName, map, lightName, light } of layers) {
+    shader.uniforms[mapName] = map;
+    shader.uniforms[lightName] = light;
+  }
   shader.fragmentShader =
     CABIN_LIGHT_UNIFORMS + shader.fragmentShader.replace('#include <lights_fragment_maps>', CABIN_LIGHT_CHUNK);
 }
@@ -620,10 +621,9 @@ function lightmapLoader(load: LoadTexture) {
       light.colorSpace = lightmapColorSpace(entry.encoding);
     }).then((texture) => ({ texture, scale: entry.scale }));
   };
-  return (light: CabinLight): Promise<LoadedLightmaps> => {
-    const { own, layers } = lightmapsFor(light);
-    return Promise.all(
-      [own, ...layers].map((tag) =>
+  const kept = (tags: LightmapTag[]): Promise<LoadedLightmaps> =>
+    Promise.all(
+      tags.map((tag) =>
         lightmap(tag).then(
           (loaded) => [[tag, loaded]],
           (error) => {
@@ -633,7 +633,7 @@ function lightmapLoader(load: LoadTexture) {
         ),
       ),
     ).then((entries) => Object.fromEntries(entries.flat()));
-  };
+  return { lightmap, kept };
 }
 
 type Glow = { material: THREE.MeshStandardMaterial; level: 'ambientGlow' | 'domeGlow'; on?: 'domeLights' };
@@ -650,21 +650,12 @@ function cabinLighting(
   const noLight = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
   noLight.needsUpdate = true;
   life.add(() => noLight.dispose());
-  const layers = LAYERS.map((layer) => ({
-    layer,
-    map: { value: noLight as THREE.Texture },
+  const layers: LayerUniforms[] = LAYER_SLOTS.map((slot) => ({
+    ...slot,
+    map: { value: noLight },
     light: { value: new THREE.Color(0, 0, 0) },
   }));
-  const uniforms: LayerUniforms = Object.fromEntries(
-    layers.flatMap(({ layer, map, light }) => {
-      const names = layerUniforms(layer);
-      return [
-        [names.map, map],
-        [names.light, light],
-      ];
-    }),
-  );
-  const shade = (shader: ShaderParts) => cabinLight(shader, uniforms);
+  const shade = (shader: ShaderParts) => cabinLight(shader, layers);
   const glows: Glow[] = [];
   for (const material of lit) {
     material.onBeforeCompile = shade;
@@ -950,6 +941,7 @@ function cabinInput(
 
 function frameLoop(
   renderer: THREE.WebGLRenderer,
+  isLost: () => boolean,
   pixelRatios: number[],
   draw: (now: number) => void,
   on: { failed: () => void; passed: () => void },
@@ -998,7 +990,7 @@ function frameLoop(
     const began = performance.now();
     draw(now);
     count++;
-    if (!gl.isContextLost() && (testing || count % GOVERNOR_EVERY === 0)) {
+    if (!isLost() && (testing || count % GOVERNOR_EVERY === 0)) {
       gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
       if (!timed(performance.now() - began)) return;
     }
@@ -1009,17 +1001,15 @@ function frameLoop(
   return { restart };
 }
 
-function cabinProbe(
-  parts: {
-    renderer: THREE.WebGLRenderer;
-    seat: ReturnType<typeof cabinCamera>;
-    domes: THREE.Mesh[];
-    zones: () => Zone[];
-    tab: () => HomeSectionId;
-    light: () => CabinLight;
-  },
-  paintCost: () => number,
-): () => CabinProbe {
+function cabinProbe(parts: {
+  renderer: THREE.WebGLRenderer;
+  seat: ReturnType<typeof cabinCamera>;
+  domes: THREE.Mesh[];
+  zones: () => Zone[];
+  tab: () => HomeSectionId;
+  light: () => CabinLight;
+  paintCost: () => number;
+}): () => CabinProbe {
   const { renderer, seat, zones } = parts;
   const { view, target, controls, screenBox } = seat;
   const canvas = renderer.domElement;
@@ -1047,7 +1037,7 @@ function cabinProbe(
     pixelRatio: renderer.getPixelRatio(),
     tab: parts.tab(),
     ...parts.light(),
-    paintCost: paintCost(),
+    paintCost: parts.paintCost(),
     zones: zones().map((zone) => {
       const size = screenBox.getSize(new THREE.Vector3());
       const at = new THREE.Vector3(
@@ -1065,7 +1055,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
   let disposed = false;
   let stop = () => {};
   let zoomOut = () => {};
-  let light: CabinLight = { lighting: from.lighting, domeLights: from.domeLights };
+  let light: CabinLight = { lighting: from.lighting, domeLights: false };
   let language = from.language;
   let tab: HomeSectionId = from.tab ?? 'about';
   let ready = false;
@@ -1078,12 +1068,13 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
   };
   let probe: (() => CabinProbe) | undefined;
 
-  const fail = (error: unknown) => {
+  const shutDown = (report?: () => void) => {
     if (disposed) return;
     disposed = true;
     stop();
-    events.onError(error);
+    report?.();
   };
+  const fail = (error: unknown) => shutDown(() => events.onError(error));
 
   try {
     start();
@@ -1184,21 +1175,26 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
     life.add(() => draco.dispose());
 
     const textures = textureLoader(renderer, life);
-    const lightmapsOf = lightmapLoader(textures.load);
-    const askedLightmapsOf = lightmapLoader(textures.loadLimited);
+    const firstLightmaps = lightmapLoader(textures.load);
+    const askedLightmaps = lightmapLoader(textures.loadLimited);
     const first = light;
     Promise.all([
       new GLTFLoader(downloads).setDRACOLoader(draco).loadAsync(ASSETS + manifest.geometry),
-      lightmapsOf(first),
+      firstLightmaps.lightmap(first.lighting).then(
+        (loaded) => ({ loaded }),
+        (error: unknown) => ({ error }),
+      ),
+      firstLightmaps.kept(layersFor(first)),
     ])
-      .then(([gltf, loaded]) => {
+      .then(([gltf, own, layers]) => {
         if (disposed) {
           disposeTree(gltf.scene);
           return;
         }
-        const own = loaded[first.lighting];
-        if (!own) throw new Error(`The Cabin could not load its ${first.lighting} lightmap.`);
-        run(gltf.scene, lightToDraw(first, { light: first, own, layers: {} }, loaded));
+        if ('error' in own) {
+          throw new Error(`The Cabin could not load its ${first.lighting} lightmap.`, { cause: own.error });
+        }
+        run(gltf.scene, lightToDraw(first, { light: first, own: own.loaded, layers: {} }, layers));
       })
       .catch(fail);
 
@@ -1224,7 +1220,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
       lights.light(firstDrawing);
       show.light = () => {
         const asked = light;
-        askedLightmapsOf(asked).then((loaded) => {
+        askedLightmaps.kept([asked.lighting, ...layersFor(asked)]).then((loaded) => {
           if (disposed || light !== asked) return;
           drawing = lightToDraw(asked, drawing, loaded);
           light = drawing.light;
@@ -1279,6 +1275,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
       let last = performance.now();
       const frames = frameLoop(
         renderer,
+        isLost,
         pixelRatios,
         (now) => {
           const elapsed = Math.min(0.05, (now - last) / 1000);
@@ -1294,11 +1291,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
           renderer.render(cabinScene, seat.view);
         },
         {
-          failed: () => {
-            disposed = true;
-            stop();
-            events.onFrameTestFailed();
-          },
+          failed: () => shutDown(() => events.onFrameTestFailed()),
           passed: () => {
             ready = true;
             events.onReady(drawing.light);
@@ -1310,10 +1303,15 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
       running = { lights, frames };
 
       if (process.env.NODE_ENV !== 'production') {
-        probe = cabinProbe(
-          { renderer, seat, domes: dressed.domes, zones: screen.zones, tab: () => tab, light: () => drawing.light },
-          () => paintCost,
-        );
+        probe = cabinProbe({
+          renderer,
+          seat,
+          domes: dressed.domes,
+          zones: screen.zones,
+          tab: () => tab,
+          light: () => drawing.light,
+          paintCost: () => paintCost,
+        });
       }
     }
   }
@@ -1331,11 +1329,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
       language = next;
       show.language();
     },
-    dispose: () => {
-      if (disposed) return;
-      disposed = true;
-      stop();
-    },
+    dispose: () => shutDown(),
   };
   if (process.env.NODE_ENV !== 'production') {
     cabin.probe = () =>

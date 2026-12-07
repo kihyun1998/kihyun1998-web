@@ -3,13 +3,13 @@ export type Focusable = {
   focus(): void;
 };
 
-export type Holder = { contains(other: never): boolean };
+export type Holder = { contains(other: unknown): boolean };
 
-export function focusKeeper<E extends Focusable>() {
-  let lost: E | null = null;
+export function focusKeeper() {
+  let lost: Focusable | null = null;
   return {
-    cover(active: E | null, covered: readonly Holder[]) {
-      if (active && covered.some((holder) => holder.contains(active as never))) lost = active;
+    cover(active: Focusable | null, covered: readonly Holder[]) {
+      if (active && covered.some((holder) => holder.contains(active))) lost = active;
     },
     moved(target: unknown) {
       if (target !== lost) lost = null;
@@ -27,13 +27,19 @@ export function focusKeeper<E extends Focusable>() {
   };
 }
 
+const heldFocus = (holder: Holder, active: unknown) => holder.contains(active);
+
+export function handFocus(leaving: Holder, active: unknown, control: Pick<Focusable, 'focus'> | null) {
+  if (control && heldFocus(leaving, active)) control.focus();
+}
+
 export function focusHandoff() {
   let held = false;
   return {
     leave(holder: Holder, active: unknown) {
-      if (holder.contains(active as never)) held = true;
+      if (heldFocus(holder, active)) held = true;
     },
-    arrive(control: Focusable) {
+    arrive(control: Pick<Focusable, 'focus'>) {
       if (!held) return;
       held = false;
       control.focus();

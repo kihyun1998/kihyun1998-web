@@ -21,9 +21,10 @@ import { focusHandoff, focusKeeper } from '@/lib/cabin-focus';
 import { homeFor, type CabinLight, type Home, type Lighting, type StoredHome } from '@/lib/cabin-rules';
 import type { Cabin as CabinScene } from '@/lib/cabin-scene';
 import { createClientStore } from '@/lib/client-store';
-import { domeLights as domeLightsStore } from '@/lib/dome-lights';
-import { HOME_SECTION_EVENT, sectionFromHash, sectionHref, shownSection } from '@/lib/home';
+import { domeLights as domeLightsStore, switchDomeLightsThrough } from '@/lib/dome-lights';
+import { HOME_SECTION_EVENT, sectionFromHash, shownSection } from '@/lib/home';
 import { isDarkNow, setDark, switchThemeThrough, themeStore } from '@/lib/theme';
+import { focusSectionLink } from '@/components/home-nav';
 import { useLanguage } from '@/components/language';
 
 const HOME_ATTRIBUTE = 'data-home';
@@ -200,11 +201,9 @@ function Switch({
 }) {
   const button = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
-    const node = button.current;
-    if (node) handoff.arrive(node);
-    return () => {
-      if (node) handoff.leave(node, document.activeElement);
-    };
+    const node = button.current!;
+    handoff.arrive(node);
+    return () => handoff.leave(node, document.activeElement);
   }, [handoff]);
 
   return (
@@ -217,7 +216,7 @@ function Switch({
 function CabinStage({ handoff }: { handoff: Handoff }) {
   const stage = useRef<HTMLDivElement>(null);
   const back = useRef<HTMLButtonElement>(null);
-  const [keeper] = useState(() => focusKeeper<HTMLElement>());
+  const [keeper] = useState(focusKeeper);
   const scene = useRef<CabinScene | null>(null);
   const [ready, setReady] = useState(false);
   const [lost, setLost] = useState(false);
@@ -239,12 +238,8 @@ function CabinStage({ handoff }: { handoff: Handoff }) {
 
   useEffect(() => {
     let left = false;
-    const askDomeLights = (on: boolean) => scene.current?.setDomeLights(on);
-    const showLit = (light: CabinLight) => {
-      if (domeLightsStore.get()?.on !== light.domeLights) {
-        domeLightsStore.set({ on: light.domeLights, ask: askDomeLights });
-      }
-    };
+    switchDomeLightsThrough((on) => scene.current?.setDomeLights(on));
+    const showLit = (light: CabinLight) => domeLightsStore.set(light.domeLights);
     import('@/lib/cabin-scene')
       .then(({ mountCabin }) => {
         if (left || !stage.current) return;
@@ -258,7 +253,7 @@ function CabinStage({ handoff }: { handoff: Handoff }) {
             },
             onView: (view) => {
               if (!view.zoomed && back.current && back.current === document.activeElement) {
-                document.querySelector<HTMLElement>(`.site-header a[href="${sectionHref(view.tab)}"]`)?.focus();
+                focusSectionLink(view.tab);
               }
               setZoomed(view.zoomed);
               shownSection.set(view);
@@ -282,7 +277,6 @@ function CabinStage({ handoff }: { handoff: Handoff }) {
           },
           {
             ...latest.current,
-            domeLights: false,
             tab: sectionFromHash(window.location.hash),
             fontFamily: getComputedStyle(document.body).fontFamily,
           },
@@ -300,6 +294,7 @@ function CabinStage({ handoff }: { handoff: Handoff }) {
       scene.current?.dispose();
       scene.current = null;
       shownSection.set(null);
+      switchDomeLightsThrough(null);
     };
   }, [router]);
 
@@ -330,10 +325,8 @@ function CabinStage({ handoff }: { handoff: Handoff }) {
   }, [ready]);
 
   useLayoutEffect(() => {
-    const node = stage.current;
-    return () => {
-      if (node) handoff.leave(node, document.activeElement);
-    };
+    const node = stage.current!;
+    return () => handoff.leave(node, document.activeElement);
   }, [handoff]);
 
   useEffect(() => {

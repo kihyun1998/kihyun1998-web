@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { focusHandoff, focusKeeper } from './cabin-focus';
+import { focusHandoff, focusKeeper, handFocus } from './cabin-focus';
 
 class FakePage {
   active: FakeElement | null = null;
@@ -42,7 +42,7 @@ describe('focusKeeper', () => {
     const header = page.element();
     const wordmark = page.element(header);
     wordmark.focus();
-    const keeper = focusKeeper<FakeElement>();
+    const keeper = focusKeeper();
 
     keeper.cover(page.active, [header]);
     header.inert = true;
@@ -61,7 +61,7 @@ describe('focusKeeper', () => {
     const wordmark = page.element(header);
     const cabinSwitch = page.element();
     wordmark.focus();
-    const keeper = focusKeeper<FakeElement>();
+    const keeper = focusKeeper();
     keeper.cover(page.active, [header]);
     header.inert = true;
     page.fixUpFocus();
@@ -82,7 +82,7 @@ describe('focusKeeper', () => {
     const wordmark = page.element(header);
     const readingHomeSwitch = page.element();
     wordmark.focus();
-    const keeper = focusKeeper<FakeElement>();
+    const keeper = focusKeeper();
     keeper.cover(page.active, [header]);
     header.inert = true;
     page.fixUpFocus();
@@ -101,7 +101,7 @@ describe('focusKeeper', () => {
     const header = page.element();
     const wordmark = page.element(header);
     wordmark.focus();
-    const keeper = focusKeeper<FakeElement>();
+    const keeper = focusKeeper();
     keeper.cover(page.active, [header]);
     header.inert = true;
     keeper.moved(page.active);
@@ -118,7 +118,7 @@ describe('focusKeeper', () => {
     const header = page.element();
     const wordmark = page.element(header);
     wordmark.focus();
-    const keeper = focusKeeper<FakeElement>();
+    const keeper = focusKeeper();
     keeper.cover(page.active, [header]);
     header.inert = true;
 
@@ -135,7 +135,7 @@ describe('focusKeeper', () => {
     const main = page.element();
     const readingHomeSwitch = page.element();
     readingHomeSwitch.focus();
-    const keeper = focusKeeper<FakeElement>();
+    const keeper = focusKeeper();
 
     keeper.cover(page.active, [main]);
     main.inert = true;
@@ -192,5 +192,42 @@ describe('focusHandoff', () => {
     handoff.arrive(later);
 
     expect(page.active).toBe(page.body);
+  });
+});
+
+describe('handFocus', () => {
+  it('gives focus to the control when focus is inside the holder that leaves', () => {
+    const page = new FakePage();
+    const header = page.element();
+    const domeLightsToggle = page.element(header);
+    const themeToggle = page.element(header);
+    domeLightsToggle.focus();
+
+    handFocus(domeLightsToggle, page.active, themeToggle);
+
+    expect(page.active).toBe(themeToggle);
+  });
+
+  it('leaves focus alone when it is outside the holder that leaves', () => {
+    const page = new FakePage();
+    const header = page.element();
+    const domeLightsToggle = page.element(header);
+    const themeToggle = page.element(header);
+    const wordmark = page.element(header);
+    wordmark.focus();
+
+    handFocus(domeLightsToggle, page.active, themeToggle);
+
+    expect(page.active).toBe(wordmark);
+  });
+
+  it('leaves focus alone when there is no control to take it', () => {
+    const page = new FakePage();
+    const domeLightsToggle = page.element();
+    domeLightsToggle.focus();
+
+    handFocus(domeLightsToggle, page.active, null);
+
+    expect(page.active).toBe(domeLightsToggle);
   });
 });

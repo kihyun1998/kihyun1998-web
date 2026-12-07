@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createValueStore } from './client-store';
+import { createSwitch, createValueStore } from './client-store';
 
 describe('createValueStore', () => {
   it('holds the value it was made with', () => {
@@ -32,5 +32,29 @@ describe('createValueStore', () => {
     store.subscribe(listener)();
     store.set(1);
     expect(listener).not.toHaveBeenCalled();
+  });
+});
+
+describe('createSwitch', () => {
+  it('passes an ask to the switcher registered through it and says it was taken', () => {
+    const switcher = vi.fn();
+    const lights = createSwitch<boolean>();
+    lights.through(switcher);
+
+    expect(lights.ask(true)).toBe(true);
+    expect(switcher).toHaveBeenCalledTimes(1);
+    expect(switcher).toHaveBeenCalledWith(true);
+  });
+
+  it('says an ask was not taken while no switcher is registered', () => {
+    const switcher = vi.fn();
+    const lights = createSwitch<boolean>();
+    expect(lights.ask(true)).toBe(false);
+
+    lights.through(switcher);
+    lights.through(null);
+
+    expect(lights.ask(false)).toBe(false);
+    expect(switcher).not.toHaveBeenCalled();
   });
 });

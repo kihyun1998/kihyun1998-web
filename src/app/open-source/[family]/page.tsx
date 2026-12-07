@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { BackLink, Section } from '@/components/lists';
 import { PackageRow } from '@/components/open-source-row';
+import { sectionTitle } from '@/lib/home';
 import { families, resolveFamily } from '@/lib/open-source';
 
 type Params = { family: string };
@@ -46,7 +47,7 @@ export default async function FamilyPage({
           <PackageRow key={member.href} pkg={member} />
         ))}
       </Section>
-      <BackLink href="/open-source">← Open Source</BackLink>
+      <BackLink href="/open-source">{`← ${sectionTitle('open-source')}`}</BackLink>
     </>
   );
 }
