@@ -62,6 +62,7 @@ export type ScreenState = {
   language: Language;
   lighting: Lighting;
   hover: string | null;
+  hint?: string[] | null;
   time: string;
   speed: number;
 };
@@ -218,6 +219,16 @@ export function layoutScreen(
     if (hot) rect(zone.x0, zone.y0, width, 88, 20, palette.hot);
     text(SEE_ALL, PAD, y, SEE_ALL_FONT, hot ? ACCENT : palette.muted);
     zones.push({ kind: 'item', href: content.seeAll, key, ...zone });
+  }
+
+  if (state.hint) {
+    // PROTOTYPE #24 variant C: a welcome card over the content while the hint shows.
+    rect(PAD - 20, 260, INNER + 40, 880, 36, palette.hot);
+    const centred = (value: string, y: number, font: string, color: string) =>
+      text(value, (SCREEN_WIDTH - measure(value, font)) / 2, y, font, color);
+    const [title, ...rest] = state.hint;
+    centred(title, 560, TITLE_FONT, palette.text);
+    rest.forEach((line, index) => centred(line, 690 + index * 90, index === 0 ? STATEMENT_FONT : LEDE_FONT, index === 0 ? ACCENT : palette.muted));
   }
 
   return { ops, zones };

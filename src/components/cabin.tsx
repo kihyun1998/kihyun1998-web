@@ -26,6 +26,7 @@ import { HOME_SECTION_EVENT, sectionFromHash, shownSection } from '@/lib/home';
 import { isDarkNow, setDark, switchThemeThrough, themeStore } from '@/lib/theme';
 import { focusSectionLink } from '@/components/home-nav';
 import { useLanguage } from '@/components/language';
+import { CabinHintPrototype } from '@/components/cabin-hint-prototype';
 
 const HOME_ATTRIBUTE = 'data-home';
 
@@ -367,6 +368,9 @@ function CabinStage({ handoff }: { handoff: Handoff }) {
       >
         {waiting ? 'Loading the Cabin…' : ''}
       </p>
+      {process.env.NODE_ENV !== 'production' && (
+        <CabinHintPrototype stage={stage} scene={scene} ready={ready} zoomed={zoomed} lost={lost} />
+      )}
       {zoomed && (
         <button
           ref={back}

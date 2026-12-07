@@ -68,6 +68,7 @@ export type Cabin = {
   setLighting: (lighting: Lighting) => void;
   setDomeLights: (on: boolean) => void;
   setLanguage: (language: Language) => void;
+  setHint?: (lines: string[] | null) => void;
   dispose: () => void;
   probe?: () => CabinProbe;
 };
@@ -1060,6 +1061,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
   let tab: HomeSectionId = from.tab ?? 'about';
   let ready = false;
   let zoomAsked = from.tab !== null;
+  let hint: string[] | null = null;
   const show = { light: () => {}, language: () => {}, tab: () => {} };
   const ask = (next: CabinLight) => {
     if (next.lighting === light.lighting && next.domeLights === light.domeLights) return;
@@ -1205,7 +1207,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
       const screen = cabinScreen(
         renderer,
         from.fontFamily,
-        () => ({ tab, language, lighting: drawing.light.lighting, hover }),
+        () => ({ tab, language, lighting: drawing.light.lighting, hover, hint }),
         life,
         process.env.NODE_ENV !== 'production' ? (ms) => (paintCost = ms) : undefined,
       );
@@ -1327,6 +1329,10 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
     setDomeLights: (domeLights) => ask({ ...light, domeLights }),
     setLanguage: (next) => {
       language = next;
+      show.language();
+    },
+    setHint: (lines) => {
+      hint = lines;
       show.language();
     },
     dispose: () => shutDown(),
