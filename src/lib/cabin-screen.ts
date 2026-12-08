@@ -1,3 +1,4 @@
+import type { SettingsWay } from './ambient-prototype';
 import type { Lighting } from './cabin-rules';
 import { HOME_LIMIT, HOME_SECTIONS, homeLinks, sectionTitle, type HomeSectionId } from './home';
 import { identityStatement, type Language } from './i18n';
@@ -62,6 +63,7 @@ export type ScreenState = {
   language: Language;
   lighting: Lighting;
   hover: string | null;
+  settings?: { way: SettingsWay; open: boolean; colours: { name: string; hex: string; selected: boolean }[] } | null;
   time: string;
   speed: number;
 };
@@ -69,6 +71,10 @@ export type ScreenState = {
 export type Zone = { key: string; x0: number; y0: number; x1: number; y1: number } & (
   | { kind: 'tab'; tab: HomeSectionId }
   | { kind: 'item'; href: string }
+  | { kind: 'colour'; hex: string }
+  | { kind: 'settings' }
+  | { kind: 'close' }
+  | { kind: 'panel' }
 );
 
 export type RectOp = {
@@ -88,7 +94,7 @@ export type TextOp = {
   y: number;
   font: string;
   color: string;
-  align: 'left' | 'right';
+  align: 'left' | 'right' | 'center';
 };
 
 export type ScreenOp = RectOp | TextOp;
@@ -159,7 +165,7 @@ export function layoutScreen(
     y: number,
     font: string,
     color: string,
-    align: 'left' | 'right' = 'left',
+    align: 'left' | 'right' | 'center' = 'left',
   ) => ops.push({ type: 'text', text: value, x, y, font, color, align });
 
   rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0, palette.back);
@@ -167,15 +173,62 @@ export function layoutScreen(
   text(state.time, PAD, 70, STATUS_FONT, palette.muted);
   text(`${Math.round(state.speed)} km/h`, SCREEN_WIDTH - PAD, 70, STATUS_FONT, palette.muted, 'right');
 
+  // PROTOTYPE #57: the settings page and its three ways in, shown only at night.
+  const settings = state.lighting === 'night' ? state.settings : null;
+  const onSettings = !!settings?.open && settings.way !== 'bar';
+  const swatches = (x0: number, top: number, size: number, gap: number) => {
+    settings?.colours.forEach((colour, index) => {
+      const x = x0 + index * (size + gap);
+      const key = `colour:${colour.hex}`;
+      const hot = state.hover === key;
+      if (colour.selected || hot) {
+        rect(x - 14, top - 14, size + 28, size + 28, (size + 28) / 2, colour.selected ? palette.text : palette.muted);
+        rect(x - 7, top - 7, size + 14, size + 14, (size + 14) / 2, palette.back);
+      }
+      rect(x, top, size, size, size / 2, colour.hex);
+      text(colour.name, x + size / 2, top + size + 56, META_FONT, colour.selected ? palette.text : palette.muted, 'center');
+      zones.push({ kind: 'colour', hex: colour.hex, key, x0: x - 18, y0: top - 18, x1: x + size + 18, y1: top + size + 80 });
+    });
+  };
+  const sliders = (x: number, y: number, color: string) => {
+    for (const [row, knob] of [[-18, 40], [0, 14], [18, 30]]) {
+      rect(x, y + row - 2, 56, 4, 2, color);
+      rect(x + knob - 7, y + row - 7, 14, 14, 7, color);
+    }
+  };
+
+  if (settings?.way === 'gear') {
+    const speedWidth = measure(`${Math.round(state.speed)} km/h`, STATUS_FONT);
+    const x = SCREEN_WIDTH - PAD - speedWidth - 130;
+    const hot = state.hover === 'settings';
+    if (settings.open || hot) rect(x - 22, 70 - 40, 100, 80, 40, settings.open ? ACCENT : palette.hot);
+    sliders(x, 70, settings.open ? ON_ACCENT : palette.text);
+    zones.push({ kind: 'settings', key: 'settings', x0: x - 30, y0: 20, x1: x + 86, y1: 120 });
+  }
+
   let tabX = PAD;
   for (const { id, title } of HOME_SECTIONS) {
     const key = `tab:${id}`;
     const width = measure(title, TAB_FONT) + 64;
-    const open = id === state.tab;
+    const open = id === state.tab && !onSettings;
     if (open || state.hover === key) rect(tabX, 130, width, 92, 46, open ? ACCENT : palette.hot);
     text(title, tabX + 32, 176, TAB_FONT, open ? ON_ACCENT : palette.text);
     zones.push({ kind: 'tab', tab: id, key, x0: tabX, y0: 130, x1: tabX + width, y1: 222 });
     tabX += width + 14;
+  }
+  if (settings?.way === 'tab') {
+    const width = measure('Settings', TAB_FONT) + 64;
+    if (onSettings || state.hover === 'settings') rect(tabX, 130, width, 92, 46, onSettings ? ACCENT : palette.hot);
+    text('Settings', tabX + 32, 176, TAB_FONT, onSettings ? ON_ACCENT : palette.text);
+    zones.push({ kind: 'settings', key: 'settings', x0: tabX, y0: 130, x1: tabX + width, y1: 222 });
+  }
+
+  if (onSettings) {
+    text('Settings', PAD, 340, TITLE_FONT, palette.text);
+    text('Ambient light', PAD, 480, NAME_FONT, palette.text);
+    text('The footwell, the door bars and the dash strip, at night.', PAD, 540, META_FONT, palette.muted);
+    swatches(PAD + 14, 640, 120, 64);
+    return { ops, zones };
   }
 
   text(content.title, PAD, 340, TITLE_FONT, palette.text);
@@ -218,6 +271,38 @@ export function layoutScreen(
     if (hot) rect(zone.x0, zone.y0, width, 88, 20, palette.hot);
     text(SEE_ALL, PAD, y, SEE_ALL_FONT, hot ? ACCENT : palette.muted);
     zones.push({ kind: 'item', href: content.seeAll, key, ...zone });
+  }
+
+  if (settings?.way === 'bar') {
+    rect(0, 1090, SCREEN_WIDTH, 2, 0, palette.line);
+    const current = settings.colours.find((colour) => colour.selected);
+    const hot = state.hover === 'settings';
+    const width = 64 + measure('Ambient', META_FONT) + 40;
+    if (settings.open || hot) rect(PAD - 24, 1105, width, 80, 40, settings.open ? ACCENT : palette.hot);
+    rect(PAD, 1125, 40, 40, 20, current?.hex ?? palette.muted);
+    text('Ambient', PAD + 60, 1145, META_FONT, settings.open ? ON_ACCENT : palette.text);
+    zones.push({ kind: 'settings', key: 'settings', x0: PAD - 30, y0: 1095, x1: PAD - 24 + width + 6, y1: 1195 });
+
+    if (settings.open) {
+      zones.length = 0;
+      rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0, 'rgba(0, 0, 0, 0.6)');
+      const panel = { x: 180, y: 300, width: SCREEN_WIDTH - 360, height: 600 };
+      rect(panel.x, panel.y, panel.width, panel.height, 40, palette.hot);
+      text('Ambient light', panel.x + 70, panel.y + 90, NAME_FONT, palette.text);
+      text('The footwell, the door bars and the dash strip.', panel.x + 70, panel.y + 150, META_FONT, palette.muted);
+      const size = 110;
+      const gap = 48;
+      const rowWidth = settings.colours.length * size + (settings.colours.length - 1) * gap;
+      swatches(panel.x + (panel.width - rowWidth) / 2, panel.y + 240, size, gap);
+      const doneWidth = measure('Done', SEE_ALL_FONT) + 72;
+      const doneX = panel.x + panel.width - 70 - doneWidth;
+      const doneHot = state.hover === 'close';
+      rect(doneX, panel.y + panel.height - 120, doneWidth, 80, 40, doneHot ? ACCENT : palette.line);
+      text('Done', doneX + doneWidth / 2, panel.y + panel.height - 80, SEE_ALL_FONT, doneHot ? ON_ACCENT : palette.text, 'center');
+      zones.push({ kind: 'close', key: 'close', x0: doneX, y0: panel.y + panel.height - 120, x1: doneX + doneWidth, y1: panel.y + panel.height - 40 });
+      zones.push({ kind: 'panel', key: 'panel', x0: panel.x, y0: panel.y, x1: panel.x + panel.width, y1: panel.y + panel.height });
+      zones.push({ kind: 'close', key: 'backdrop', x0: 0, y0: 0, x1: SCREEN_WIDTH, y1: SCREEN_HEIGHT });
+    }
   }
 
   return { ops, zones };

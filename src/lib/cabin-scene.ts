@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { DRACOLoader, DRACO_GLTF_CONFIG } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { AMBIENT_CHOICES, ambientChoice, settingsOpen, settingsWay } from './ambient-prototype';
 import manifest from '../../public/cabin/manifest.json';
 import {
   LAYERS,
@@ -473,7 +474,7 @@ function disposeTree(root: THREE.Object3D) {
 
 type Life = { readonly disposed: boolean; add: (cleanup: () => void) => void };
 
-type ScreenView = Pick<ScreenState, 'tab' | 'language' | 'lighting' | 'hover'>;
+type ScreenView = Pick<ScreenState, 'tab' | 'language' | 'lighting' | 'hover' | 'settings'>;
 
 function cabinScreen(
   renderer: THREE.WebGLRenderer,
@@ -681,7 +682,10 @@ function cabinLighting(
   };
 
   let litStreet: Lighting | null = null;
+  let ambientColour = AMBIENT_COLOUR;
+  let drawn: LightDrawing<LoadedLightmap> | null = null;
   const light = ({ light: which, ...maps }: LightDrawing<LoadedLightmap>) => {
+    drawn = { light: which, ...maps };
     const look = LOOKS[which.lighting];
     const strength = ({ scale }: LoadedLightmap) => look.light * scale * Math.PI;
     if (litStreet !== which.lighting) {
@@ -696,11 +700,13 @@ function cabinLighting(
     }
     for (const { layer, map, light } of layers) {
       const loaded = maps.layers[layer];
-      const { colour, strength: level } = LAYER_LIGHTS[layer];
+      const { strength: level } = LAYER_LIGHTS[layer];
+      const colour = layer === 'ambient' ? ambientColour : LAYER_LIGHTS[layer].colour;
       map.value = loaded?.texture ?? noLight;
       light.value.set(colour).multiplyScalar(loaded ? look[level] * strength(loaded) : 0);
     }
     for (const { material, level, on } of glows) {
+      if (level === 'ambientGlow') material.emissive.set(ambientColour);
       material.emissiveIntensity = on && !which[on] ? 0 : look[level];
     }
     onLit(which);
@@ -709,7 +715,11 @@ function cabinLighting(
   const restored = () => {
     if (litStreet !== null) captureReflection();
   };
-  return { shade, light, lost, restored };
+  const setAmbient = (hex: string) => {
+    ambientColour = hex;
+    if (drawn) light(drawn);
+  };
+  return { shade, light, lost, restored, setAmbient };
 }
 
 function surfaceTiles(
@@ -934,6 +944,21 @@ function cabinInput(
       on.pressDome();
       return;
     }
+    if (zone?.kind === 'colour') {
+      ambientChoice.set(zone.hex);
+      return;
+    }
+    if (zone?.kind === 'panel') return;
+    if (zone?.kind === 'close') {
+      settingsOpen.set(false);
+      return;
+    }
+    if (zone?.kind === 'settings') {
+      settingsOpen.set(settingsWay.get() === 'tab' || !settingsOpen.get());
+      on.press(null);
+      return;
+    }
+    if (zone?.kind === 'tab') settingsOpen.set(false);
     if (zone?.kind === 'item') {
       if (zone.href.startsWith('/')) on.navigate(zone.href);
       else window.open(zone.href, '_blank', 'noopener,noreferrer');
@@ -952,7 +977,7 @@ function cabinInput(
     const { press, zone } = pointAt(event);
     on.hover(zone?.key ?? null);
     canvas.style.cursor =
-      zone || press.on === 'dome' || (press.on === 'screen' && !zoomed()) ? 'pointer' : zoomed() ? 'auto' : 'grab';
+      (zone && zone.kind !== 'panel') || press.on === 'dome' || (press.on === 'screen' && !zoomed()) ? 'pointer' : zoomed() ? 'auto' : 'grab';
   };
   const leave = () => on.hover(null);
   canvas.addEventListener('pointerdown', down);
@@ -1228,7 +1253,18 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
       const screen = cabinScreen(
         renderer,
         from.fontFamily,
-        () => ({ tab, language, lighting: drawing.light.lighting, hover }),
+        () => ({
+          tab,
+          language,
+          lighting: drawing.light.lighting,
+          hover,
+          settings: (() => {
+            const way = settingsWay.get();
+            if (!way) return null;
+            const colours = AMBIENT_CHOICES.map(({ name, hex }) => ({ name, hex, selected: hex === ambientChoice.get() }));
+            return { way, open: settingsOpen.get(), colours };
+          })(),
+        }),
         life,
         process.env.NODE_ENV !== 'production' ? (ms) => (paintCost = ms) : undefined,
       );
@@ -1240,7 +1276,15 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
       });
       cabinScene.add(cabin);
       surfaceTiles(dressed.lit, lights.shade, textures.load, life);
+      const pickAmbient = () => {
+        lights.setAmbient(ambientChoice.get());
+        screen.paint();
+      };
+      life.add(ambientChoice.subscribe(pickAmbient));
+      life.add(settingsWay.subscribe(() => screen.paint()));
+      life.add(settingsOpen.subscribe(() => screen.paint()));
       lights.light(firstDrawing);
+      lights.setAmbient(ambientChoice.get());
       show.light = () => {
         const asked = light;
         askedLightmaps.kept([asked.lighting, ...layersFor(asked)]).then((loaded) => {
@@ -1345,6 +1389,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
     zoomOut: () => zoomOut(),
     showTab: (next) => {
       tab = next;
+      settingsOpen.set(false);
       zoomAsked = true;
       show.tab();
     },
