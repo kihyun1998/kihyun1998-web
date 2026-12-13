@@ -1,4 +1,4 @@
-import type { Lighting } from './cabin-rules';
+import type { AmbientColour, Lighting } from './cabin-rules';
 import { HOME_LIMIT, HOME_SECTIONS, homeLinks, sectionTitle, type HomeSectionId } from './home';
 import { identityStatement, type Language } from './i18n';
 import { openSourceLede, openSourceRows, type OpenSourceRow } from './open-source';
@@ -62,13 +62,22 @@ export type ScreenState = {
   language: Language;
   lighting: Lighting;
   hover: string | null;
+  settings: ScreenSettings;
   time: string;
   speed: number;
+};
+
+export type ScreenSettings = {
+  open: boolean;
+  colours: readonly AmbientColour[];
+  current: AmbientColour['id'];
 };
 
 export type Zone = { key: string; x0: number; y0: number; x1: number; y1: number } & (
   | { kind: 'tab'; tab: HomeSectionId }
   | { kind: 'item'; href: string }
+  | { kind: 'settings' }
+  | { kind: 'colour'; colour: AmbientColour['id'] }
 );
 
 export type RectOp = {
@@ -81,6 +90,8 @@ export type RectOp = {
   color: string;
 };
 
+type Align = 'left' | 'right' | 'center';
+
 export type TextOp = {
   type: 'text';
   text: string;
@@ -88,7 +99,7 @@ export type TextOp = {
   y: number;
   font: string;
   color: string;
-  align: 'left' | 'right';
+  align: Align;
 };
 
 export type ScreenOp = RectOp | TextOp;
@@ -109,6 +120,15 @@ const ROWS_PER_COLUMN = 3;
 const ROW_HEIGHT = 130;
 const FIRST_ROW = 570;
 
+const STATUS_Y = 70;
+const ICON_GAP = 40;
+const ICON_WIDTH = 100;
+const ICON_HEIGHT = 80;
+const SLIDER_LENGTH = 56;
+const SLIDER_SPACING = 18;
+const SLIDER_KNOBS = [40, 14, 30];
+const WIDEST_SPEEDS = [...'0123456789'].map((digit) => `${digit.repeat(3)} km/h`);
+
 const STATUS_FONT = '500 40px';
 const TAB_FONT = '600 42px';
 const TITLE_FONT = '700 88px';
@@ -119,6 +139,15 @@ const META_FONT = '400 32px';
 const DESCRIPTION_FONT = '400 30px';
 const SEE_ALL_FONT = '500 40px';
 const SEE_ALL = 'See all →';
+const CURRENT_FONT = '700 32px';
+
+const SETTINGS_TITLE = 'Settings';
+const AMBIENT_TITLE = 'Ambient light';
+const AMBIENT_LINE = 'Lights the footwell, the door bars and the dash strip.';
+const SWATCH_TOP = 640;
+const SWATCH_SIZE = 120;
+const SWATCH_GAP = 64;
+const SWATCH_RING = 14;
 
 function fit(text: string, font: string, width: number, measure: Measure) {
   if (measure(text, font) <= width) return text;
@@ -159,23 +188,75 @@ export function layoutScreen(
     y: number,
     font: string,
     color: string,
-    align: 'left' | 'right' = 'left',
+    align: Align = 'left',
   ) => ops.push({ type: 'text', text: value, x, y, font, color, align });
 
   rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0, palette.back);
 
-  text(state.time, PAD, 70, STATUS_FONT, palette.muted);
-  text(`${Math.round(state.speed)} km/h`, SCREEN_WIDTH - PAD, 70, STATUS_FONT, palette.muted, 'right');
+  text(state.time, PAD, STATUS_Y, STATUS_FONT, palette.muted);
+  const speed = `${Math.round(state.speed)} km/h`;
+  text(speed, SCREEN_WIDTH - PAD, STATUS_Y, STATUS_FONT, palette.muted, 'right');
+
+  const night = state.lighting === 'night';
+  const settingsOpen = night && state.settings.open;
+  if (night) {
+    const key = 'settings';
+    const speedRoom = Math.max(...WIDEST_SPEEDS.map((widest) => measure(widest, STATUS_FONT)));
+    const x1 = SCREEN_WIDTH - PAD - speedRoom - ICON_GAP;
+    const zone = { x0: x1 - ICON_WIDTH, y0: STATUS_Y - ICON_HEIGHT / 2, x1, y1: STATUS_Y + ICON_HEIGHT / 2 };
+    if (settingsOpen || state.hover === key) {
+      rect(zone.x0, zone.y0, ICON_WIDTH, ICON_HEIGHT, ICON_HEIGHT / 2, settingsOpen ? ACCENT : palette.hot);
+    }
+    const ink = settingsOpen ? ON_ACCENT : palette.text;
+    const left = zone.x0 + (ICON_WIDTH - SLIDER_LENGTH) / 2;
+    SLIDER_KNOBS.forEach((knob, index) => {
+      const y = STATUS_Y + (index - 1) * SLIDER_SPACING;
+      rect(left, y - 2, SLIDER_LENGTH, 4, 2, ink);
+      rect(left + knob - 7, y - 7, 14, 14, 7, ink);
+    });
+    zones.push({ kind: 'settings', key, ...zone });
+  }
 
   let tabX = PAD;
   for (const { id, title } of HOME_SECTIONS) {
     const key = `tab:${id}`;
     const width = measure(title, TAB_FONT) + 64;
-    const open = id === state.tab;
+    const open = id === state.tab && !settingsOpen;
     if (open || state.hover === key) rect(tabX, 130, width, 92, 46, open ? ACCENT : palette.hot);
     text(title, tabX + 32, 176, TAB_FONT, open ? ON_ACCENT : palette.text);
     zones.push({ kind: 'tab', tab: id, key, x0: tabX, y0: 130, x1: tabX + width, y1: 222 });
     tabX += width + 14;
+  }
+
+  if (settingsOpen) {
+    text(SETTINGS_TITLE, PAD, 340, TITLE_FONT, palette.text);
+    text(AMBIENT_TITLE, PAD, 480, NAME_FONT, palette.text);
+    text(AMBIENT_LINE, PAD, 540, META_FONT, palette.muted);
+    state.settings.colours.forEach(({ id, name, hex }, index) => {
+      const key = `colour:${id}`;
+      const x = PAD + SWATCH_RING + index * (SWATCH_SIZE + SWATCH_GAP);
+      const current = id === state.settings.current;
+      if (current || state.hover === key) {
+        const outer = SWATCH_SIZE + SWATCH_RING * 2;
+        const inner = SWATCH_SIZE + SWATCH_RING;
+        rect(x - SWATCH_RING, SWATCH_TOP - SWATCH_RING, outer, outer, outer / 2, current ? palette.text : palette.muted);
+        rect(x - SWATCH_RING / 2, SWATCH_TOP - SWATCH_RING / 2, inner, inner, inner / 2, palette.back);
+      }
+      rect(x, SWATCH_TOP, SWATCH_SIZE, SWATCH_SIZE, SWATCH_SIZE / 2, hex);
+      const nameY = SWATCH_TOP + SWATCH_SIZE + 56;
+      const centre = x + SWATCH_SIZE / 2;
+      text(name, centre, nameY, current ? CURRENT_FONT : META_FONT, current ? palette.text : palette.muted, 'center');
+      zones.push({
+        kind: 'colour',
+        colour: id,
+        key,
+        x0: x - SWATCH_RING - 4,
+        y0: SWATCH_TOP - SWATCH_RING - 4,
+        x1: x + SWATCH_SIZE + SWATCH_RING + 4,
+        y1: nameY + 24,
+      });
+    });
+    return { ops, zones };
   }
 
   text(content.title, PAD, 340, TITLE_FONT, palette.text);

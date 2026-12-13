@@ -10,6 +10,7 @@ import {
   type TextOp,
   type Zone,
 } from './cabin-screen';
+import { AMBIENT_COLOURS, type AmbientColour } from './cabin-rules';
 import { HOME_LIMIT, HOME_SECTIONS, sectionFromHash, sectionHref } from './home';
 import { identityStatement } from './i18n';
 import { openSourceRows } from './open-source';
@@ -24,6 +25,7 @@ const state = (over: Partial<ScreenState> = {}): ScreenState => ({
   language: 'en',
   lighting: 'day',
   hover: null,
+  settings: { open: false, colours: AMBIENT_COLOURS, current: 'purple' },
   time: '09:41',
   speed: 50,
   ...over,
@@ -157,12 +159,12 @@ describe('what the Cabin Screen shows', () => {
   });
 });
 
-describe('the Cabin Screen layout', () => {
-  const inside = (zone: Zone) =>
-    zone.x0 >= 0 && zone.y0 >= 0 && zone.x1 <= SCREEN_WIDTH && zone.y1 <= SCREEN_HEIGHT;
-  const overlap = (a: Zone, b: Zone) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
-  const centre = (zone: Zone) => [(zone.x0 + zone.x1) / 2, (zone.y0 + zone.y1) / 2] as const;
+const inside = (zone: Zone) =>
+  zone.x0 >= 0 && zone.y0 >= 0 && zone.x1 <= SCREEN_WIDTH && zone.y1 <= SCREEN_HEIGHT;
+const overlap = (a: Zone, b: Zone) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+const centre = (zone: Zone) => [(zone.x0 + zone.x1) / 2, (zone.y0 + zone.y1) / 2] as const;
 
+describe('the Cabin Screen layout', () => {
   it('is a 4:3 drawing', () => {
     expect(SCREEN_WIDTH / SCREEN_HEIGHT).toBeCloseTo(4 / 3);
   });
@@ -292,5 +294,148 @@ describe('the Cabin Screen layout', () => {
       tag.x - halfEmPerGlyph(tag.text, tag.font),
     );
     expect(zones.filter((zone) => zone.kind === 'item')).toHaveLength(4);
+  });
+});
+
+describe('the Cabin Screen settings page', () => {
+  const night = (over: Partial<ScreenState> = {}) => state({ lighting: 'night', ...over });
+  const page = (open: boolean, current: AmbientColour['id'] = 'purple'): ScreenState['settings'] => ({
+    open,
+    colours: AMBIENT_COLOURS,
+    current,
+  });
+  const kinds = (zones: Zone[], kind: Zone['kind']) => zones.filter((zone) => zone.kind === kind);
+
+  it('has a settings icon zone at night, on the status row left of the speed', () => {
+    const { ops, zones } = layoutScreen(night(), halfEmPerGlyph);
+    const icons = kinds(zones, 'settings');
+    expect(icons).toHaveLength(1);
+    const [icon] = icons;
+    const speed = texts(ops).find((op) => op.text.endsWith('km/h'))!;
+    expect(icon.x1).toBeLessThan(speed.x - halfEmPerGlyph(speed.text, speed.font));
+    expect(icon.y0).toBeLessThan(speed.y);
+    expect(icon.y1).toBeGreaterThan(speed.y);
+    expect(icon.y1).toBeLessThanOrEqual(Math.min(...kinds(zones, 'tab').map((tab) => tab.y0)));
+    expect(zoneAt(zones, ...centre(icon))).toBe(icon);
+  });
+
+  it('keeps the settings icon in one place whatever the speed reads, left of it up to 999 km/h', () => {
+    const digitWidths = (text: string, font: string) =>
+      [...text].reduce((sum, glyph) => sum + (glyph === '1' ? 0.3 : glyph === '8' ? 1.5 : 0.5), 0) *
+      Number(/(\d+)px/.exec(font)![1]);
+    for (const measure of [halfEmPerGlyph, digitWidths]) {
+      const at = (speed: number) => {
+        const { ops, zones } = layoutScreen(night({ speed }), measure);
+        const speedText = texts(ops).find((op) => op.text.endsWith('km/h'))!;
+        return { icon: kinds(zones, 'settings')[0], speedLeft: speedText.x - measure(speedText.text, speedText.font) };
+      };
+      const first = at(50).icon;
+      for (const speed of [0, 5, 11, 42.6, 57.4, 88, 111, 888, 999]) {
+        const { icon, speedLeft } = at(speed);
+        expect(icon).toEqual(first);
+        expect(icon.x1).toBeLessThan(speedLeft);
+      }
+    }
+  });
+
+  it('has no settings icon zone by day, the page open or not', () => {
+    for (const open of [false, true]) {
+      expect(layoutScreen(state({ settings: page(open) }), halfEmPerGlyph).zones.map((zone) => zone.kind)).not.toContain(
+        'settings',
+      );
+    }
+  });
+
+  const pillAt = (layout: ReturnType<typeof layoutScreen>, zone: Zone) =>
+    layout.ops.filter((op) => op.type === 'rect' && op.x === zone.x0 && op.y === zone.y0);
+
+  it('shows the page at night: a zone per colour, its title and section, and no tab open', () => {
+    const layout = layoutScreen(night({ tab: 'open-source', settings: page(true) }), halfEmPerGlyph);
+    const colours = kinds(layout.zones, 'colour');
+    expect(colours.map((zone) => (zone.kind === 'colour' ? zone.colour : null))).toEqual([
+      'purple',
+      'blue',
+      'cyan',
+      'green',
+      'amber',
+      'red',
+      'pink',
+    ]);
+    for (const zone of colours) expect(zoneAt(layout.zones, ...centre(zone))).toBe(zone);
+    const drawn = texts(layout.ops).map((op) => op.text);
+    expect(drawn).toEqual(
+      expect.arrayContaining(['Settings', 'Ambient light', 'Purple', 'Blue', 'Cyan', 'Green', 'Amber', 'Red', 'Pink']),
+    );
+    expect(drawn.some((text) => /footwell.*door bars.*dash strip/.test(text))).toBe(true);
+    expect(kinds(layout.zones, 'item')).toEqual([]);
+    for (const tab of kinds(layout.zones, 'tab')) expect(pillAt(layout, tab)).toEqual([]);
+    expect(kinds(layout.zones, 'tab')).toHaveLength(HOME_SECTIONS.length);
+    for (const zone of layout.zones) expect(inside(zone)).toBe(true);
+    layout.zones.forEach((a, i) => {
+      for (const b of layout.zones.slice(i + 1)) expect(overlap(a, b)).toBe(false);
+    });
+  });
+
+  it('shows the open tab instead while the page is closed, and by day while it is open', () => {
+    for (const shown of [night({ tab: 'open-source' }), state({ tab: 'open-source', settings: page(true) })]) {
+      const layout = layoutScreen(shown, halfEmPerGlyph);
+      expect(kinds(layout.zones, 'colour')).toEqual([]);
+      expect(kinds(layout.zones, 'item')).toHaveLength(HOME_LIMIT + 1);
+      expect(texts(layout.ops).map((op) => op.text)).not.toContain('Ambient light');
+      const openTab = kinds(layout.zones, 'tab').find((zone) => zone.kind === 'tab' && zone.tab === 'open-source')!;
+      expect(pillAt(layout, openTab)).toHaveLength(1);
+    }
+  });
+
+  const ringsRound = (layout: ReturnType<typeof layoutScreen>, hex: string) => {
+    const swatch = layout.ops.find((op) => op.type === 'rect' && op.color === hex)!;
+    if (swatch.type !== 'rect') throw new Error('The swatch is not a fill.');
+    return layout.ops.filter(
+      (op) =>
+        op.type === 'rect' &&
+        op !== swatch &&
+        op.width < SCREEN_WIDTH &&
+        op.x < swatch.x &&
+        op.y < swatch.y &&
+        op.x + op.width > swatch.x + swatch.width &&
+        op.y + op.height > swatch.y + swatch.height,
+    );
+  };
+  const weight = (layout: ReturnType<typeof layoutScreen>, name: string) =>
+    Number(texts(layout.ops).find((op) => op.text === name)!.font.split(' ')[0]);
+
+  it('marks the current colour, by a ring and a bolder name, and no other', () => {
+    for (const current of ['cyan', 'red'] as const) {
+      const layout = layoutScreen(night({ settings: page(true, current) }), halfEmPerGlyph);
+      for (const { id, name, hex } of AMBIENT_COLOURS) {
+        const marked = id === current;
+        expect(ringsRound(layout, hex).length > 0).toBe(marked);
+        const others = AMBIENT_COLOURS.filter((colour) => colour.id !== current);
+        if (marked) {
+          for (const other of others) expect(weight(layout, name)).toBeGreaterThan(weight(layout, other.name));
+        }
+      }
+    }
+  });
+
+  it('rings a hovered colour, changing no zone', () => {
+    const plain = layoutScreen(night({ settings: page(true) }), halfEmPerGlyph);
+    const hovered = layoutScreen(night({ settings: page(true), hover: 'colour:blue' }), halfEmPerGlyph);
+    expect(ringsRound(plain, '#3c6bff')).toEqual([]);
+    expect(ringsRound(hovered, '#3c6bff').length).toBeGreaterThan(0);
+    expect(ringsRound(hovered, '#20c8ff')).toEqual([]);
+    expect(hovered.zones).toEqual(plain.zones);
+  });
+
+  it('marks the icon as on while the page is open, and fills it on hover as the tabs are', () => {
+    const icon = (layout: ReturnType<typeof layoutScreen>) => kinds(layout.zones, 'settings')[0];
+    const closed = layoutScreen(night(), halfEmPerGlyph);
+    const hovered = layoutScreen(night({ hover: 'settings' }), halfEmPerGlyph);
+    const open = layoutScreen(night({ settings: page(true) }), halfEmPerGlyph);
+    expect(pillAt(closed, icon(closed))).toEqual([]);
+    expect(pillAt(hovered, icon(hovered))).toHaveLength(1);
+    expect(pillAt(open, icon(open))).toHaveLength(1);
+    expect(pillAt(open, icon(open))[0]).not.toEqual(pillAt(hovered, icon(hovered))[0]);
+    expect(hovered.zones).toEqual(closed.zones);
   });
 });

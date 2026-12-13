@@ -6,7 +6,9 @@ import { DRACOLoader, DRACO_GLTF_CONFIG } from 'three/addons/loaders/DRACOLoader
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import manifest from '../../public/cabin/manifest.json';
 import {
+  AMBIENT_COLOURS,
   LAYERS,
+  ambientFor,
   fileAddresses,
   fitOrbit,
   fovFor,
@@ -20,6 +22,7 @@ import {
   orbitAnglesAt,
   stalledAsFailed,
   surfaceTexture,
+  type AmbientColour,
   type Bounds,
   type CabinLight,
   type Layer,
@@ -55,6 +58,7 @@ export type CabinEvents = {
   onContextLost: () => void;
   onContextRestored: () => void;
   onFirstAct: () => void;
+  onAmbientPick: (colour: AmbientColour) => void;
 };
 
 export type CabinView = { zoomed: boolean; tab: HomeSectionId };
@@ -63,6 +67,7 @@ export type CabinStart = {
   lighting: Lighting;
   language: Language;
   tab: HomeSectionId | null;
+  ambient: AmbientColour;
   fontFamily: string;
 };
 
@@ -71,6 +76,7 @@ export type Cabin = {
   showTab: (tab: HomeSectionId) => void;
   setLighting: (lighting: Lighting) => void;
   setDomeLights: (on: boolean) => void;
+  setAmbientColour: (colour: AmbientColour) => void;
   setLanguage: (language: Language) => void;
   dispose: () => void;
   probe?: () => CabinProbe;
@@ -86,6 +92,8 @@ export type CabinProbe = {
   tab: HomeSectionId;
   lighting: Lighting;
   domeLights: boolean;
+  ambient: AmbientColour['id'];
+  settingsOpen: boolean;
   paintCost: number;
   zones: { key: string; x: number; y: number }[];
   lenses: { x: number; y: number }[];
@@ -154,7 +162,6 @@ const LOOKS = {
     lamps: 2.6,
   },
 } satisfies Record<Lighting, object>;
-const AMBIENT_COLOUR = '#8c3cff';
 const DOME_GLOW = '#fff1dc';
 const LAMP_GLOW = '#ffd9a6';
 
@@ -163,10 +170,7 @@ const LIGHTMAPS: Record<LightmapTag, LightmapEntry> = manifest.lightmaps;
 type LoadedLightmap = { texture: THREE.Texture; scale: number };
 type LoadedLightmaps = Partial<Record<LightmapTag, LoadedLightmap>>;
 
-const LAYER_LIGHTS: Record<Layer, { colour: string; strength: 'ambient' | 'domeLight' }> = {
-  ambient: { colour: AMBIENT_COLOUR, strength: 'ambient' },
-  dome: { colour: DOME_GLOW, strength: 'domeLight' },
-};
+const LAYER_STRENGTHS: Record<Layer, 'ambient' | 'domeLight'> = { ambient: 'ambient', dome: 'domeLight' };
 
 const PIXEL_RATIOS = [1.5, 1.25, 1];
 const STEP_DOWN_MS = 20;
@@ -473,7 +477,7 @@ function disposeTree(root: THREE.Object3D) {
 
 type Life = { readonly disposed: boolean; add: (cleanup: () => void) => void };
 
-type ScreenView = Pick<ScreenState, 'tab' | 'language' | 'lighting' | 'hover'>;
+type ScreenView = Pick<ScreenState, 'tab' | 'language' | 'lighting' | 'hover' | 'settings'>;
 
 function cabinScreen(
   renderer: THREE.WebGLRenderer,
@@ -647,6 +651,7 @@ function cabinLighting(
   cabinScene: THREE.Scene,
   street: Street,
   pmrem: THREE.PMREMGenerator,
+  ambient: string,
   isLost: () => boolean,
   life: Life,
   onLit: (light: CabinLight) => void,
@@ -659,13 +664,16 @@ function cabinLighting(
     map: { value: noLight },
     light: { value: new THREE.Color(0, 0, 0) },
   }));
+  const colours: Record<Layer, THREE.Color> = { ambient: new THREE.Color(ambient), dome: new THREE.Color(DOME_GLOW) };
+  const levels: Record<Layer, number> = { ambient: 0, dome: 0 };
+  const shine = ({ layer, light }: LayerUniforms) => light.value.copy(colours[layer]).multiplyScalar(levels[layer]);
   const shade = (shader: ShaderParts) => cabinLight(shader, layers);
   const glows: Glow[] = [];
   for (const material of lit) {
     material.onBeforeCompile = shade;
     material.customProgramCacheKey = () => 'cabin-light';
     if (material.name === 'strip' || material.name === 'ambient') {
-      material.emissive.set(AMBIENT_COLOUR);
+      material.emissive.copy(colours.ambient);
       glows.push({ material, level: 'ambientGlow' });
     } else if (material.name === 'dome') {
       material.emissive.set(DOME_GLOW);
@@ -694,11 +702,11 @@ function cabinLighting(
       material.lightMap = maps.own.texture;
       material.lightMapIntensity = strength(maps.own);
     }
-    for (const { layer, map, light } of layers) {
-      const loaded = maps.layers[layer];
-      const { colour, strength: level } = LAYER_LIGHTS[layer];
-      map.value = loaded?.texture ?? noLight;
-      light.value.set(colour).multiplyScalar(loaded ? look[level] * strength(loaded) : 0);
+    for (const slot of layers) {
+      const loaded = maps.layers[slot.layer];
+      slot.map.value = loaded?.texture ?? noLight;
+      levels[slot.layer] = loaded ? look[LAYER_STRENGTHS[slot.layer]] * strength(loaded) : 0;
+      shine(slot);
     }
     for (const { material, level, on } of glows) {
       material.emissiveIntensity = on && !which[on] ? 0 : look[level];
@@ -709,7 +717,12 @@ function cabinLighting(
   const restored = () => {
     if (litStreet !== null) captureReflection();
   };
-  return { shade, light, lost, restored };
+  const setAmbient = (hex: string) => {
+    colours.ambient.set(hex);
+    for (const slot of layers) if (slot.layer === 'ambient') shine(slot);
+    for (const { material, level } of glows) if (level === 'ambientGlow') material.emissive.copy(colours.ambient);
+  };
+  return { shade, light, lost, restored, setAmbient };
 }
 
 function surfaceTiles(
@@ -877,6 +890,8 @@ function cabinInput(
     hover: (key: string | null) => void;
     navigate: (href: string) => void;
     press: (tab: HomeSectionId | null) => void;
+    pressSettings: () => void;
+    pickColour: (colour: AmbientColour['id']) => void;
     pressDome: () => void;
     firstAct: () => void;
   },
@@ -932,6 +947,14 @@ function cabinInput(
     act();
     if (press.on === 'dome') {
       on.pressDome();
+      return;
+    }
+    if (zone?.kind === 'settings') {
+      on.pressSettings();
+      return;
+    }
+    if (zone?.kind === 'colour') {
+      on.pickColour(zone.colour);
       return;
     }
     if (zone?.kind === 'item') {
@@ -1031,6 +1054,8 @@ function cabinProbe(parts: {
   zones: () => Zone[];
   tab: () => HomeSectionId;
   light: () => CabinLight;
+  ambient: () => AmbientColour['id'];
+  settingsOpen: () => boolean;
   paintCost: () => number;
 }): () => CabinProbe {
   const { renderer, seat, zones } = parts;
@@ -1060,6 +1085,8 @@ function cabinProbe(parts: {
     pixelRatio: renderer.getPixelRatio(),
     tab: parts.tab(),
     ...parts.light(),
+    ambient: parts.ambient(),
+    settingsOpen: parts.settingsOpen(),
     paintCost: parts.paintCost(),
     zones: zones().map((zone) => {
       const size = screenBox.getSize(new THREE.Vector3());
@@ -1081,9 +1108,11 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
   let light: CabinLight = { lighting: from.lighting, domeLights: false };
   let language = from.language;
   let tab: HomeSectionId = from.tab ?? 'about';
+  let ambient = from.ambient;
+  let settingsOpen = false;
   let ready = false;
   let zoomAsked = from.tab !== null;
-  const show = { light: () => {}, language: () => {}, tab: () => {} };
+  const show = { light: () => {}, language: () => {}, tab: () => {}, ambient: () => {} };
   const ask = (next: CabinLight) => {
     if (next.lighting === light.lighting && next.domeLights === light.domeLights) return;
     light = next;
@@ -1228,13 +1257,19 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
       const screen = cabinScreen(
         renderer,
         from.fontFamily,
-        () => ({ tab, language, lighting: drawing.light.lighting, hover }),
+        () => ({
+          tab,
+          language,
+          lighting: drawing.light.lighting,
+          hover,
+          settings: { open: settingsOpen, colours: AMBIENT_COLOURS, current: ambient.id },
+        }),
         life,
         process.env.NODE_ENV !== 'production' ? (ms) => (paintCost = ms) : undefined,
       );
 
       const dressed = dressCabin(cabin, screen.texture);
-      const lights = cabinLighting(dressed.lit, cabinScene, street, pmrem, isLost, life, (which) => {
+      const lights = cabinLighting(dressed.lit, cabinScene, street, pmrem, ambient.hex, isLost, life, (which) => {
         screen.paint();
         if (ready) events.onLit(which);
       });
@@ -1252,6 +1287,10 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
       };
       show.light();
       show.language = screen.paint;
+      show.ambient = () => {
+        lights.setAmbient(ambient.hex);
+        screen.paint();
+      };
 
       let reported: CabinView | null = null;
       const report = (zoomed: boolean) => {
@@ -1288,9 +1327,17 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
           },
           navigate: events.onNavigate,
           press: (pressed) => {
-            if (pressed) tab = pressed;
+            if (pressed) {
+              tab = pressed;
+              settingsOpen = false;
+            }
             show.tab();
           },
+          pressSettings: () => {
+            settingsOpen = !settingsOpen;
+            show.tab();
+          },
+          pickColour: (id) => events.onAmbientPick(ambientFor(id)),
           pressDome: () => ask({ ...light, domeLights: !drawing.light.domeLights }),
           firstAct: events.onFirstAct,
         },
@@ -1335,6 +1382,8 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
           zones: screen.zones,
           tab: () => tab,
           light: () => drawing.light,
+          ambient: () => ambient.id,
+          settingsOpen: () => settingsOpen,
           paintCost: () => paintCost,
         });
       }
@@ -1345,11 +1394,17 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
     zoomOut: () => zoomOut(),
     showTab: (next) => {
       tab = next;
+      settingsOpen = false;
       zoomAsked = true;
       show.tab();
     },
     setLighting: (lighting) => ask({ ...light, lighting }),
     setDomeLights: (domeLights) => ask({ ...light, domeLights }),
+    setAmbientColour: (next) => {
+      if (next.id === ambient.id) return;
+      ambient = next;
+      show.ambient();
+    },
     setLanguage: (next) => {
       language = next;
       show.language();
@@ -1367,6 +1422,8 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
         pixelRatio: 0,
         tab,
         ...light,
+        ambient: ambient.id,
+        settingsOpen,
         paintCost: 0,
         zones: [],
         lenses: [],

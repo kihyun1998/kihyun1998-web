@@ -17,6 +17,7 @@ import {
   liftCover,
   probeAvif,
 } from '@/lib/cabin-cover';
+import { ambientColour, ambientPickable, loadAmbientColour, pickAmbientColour } from '@/lib/ambient-light';
 import { focusHandoff, focusKeeper } from '@/lib/cabin-focus';
 import {
   ACTED_KEY,
@@ -252,7 +253,12 @@ function CabinStage({ handoff }: { handoff: Handoff }) {
   useEffect(() => {
     let left = false;
     switchDomeLightsThrough((on) => scene.current?.setDomeLights(on));
-    const showLit = (light: CabinLight) => domeLightsStore.set(light.domeLights);
+    loadAmbientColour();
+    const stopAmbient = ambientColour.subscribe(() => scene.current?.setAmbientColour(ambientColour.get()));
+    const showLit = (light: CabinLight) => {
+      domeLightsStore.set(light.domeLights);
+      ambientPickable.set(light.lighting === 'night');
+    };
     import('@/lib/cabin-scene')
       .then(({ mountCabin }) => {
         if (left || !stage.current) return;
@@ -291,10 +297,12 @@ function CabinStage({ handoff }: { handoff: Handoff }) {
               write(ACTED_KEY, 'yes');
               setActed(true);
             },
+            onAmbientPick: pickAmbientColour,
           },
           {
             ...latest.current,
             tab: sectionFromHash(window.location.hash),
+            ambient: ambientColour.get(),
             fontFamily: getComputedStyle(document.body).fontFamily,
           },
         );
@@ -312,6 +320,7 @@ function CabinStage({ handoff }: { handoff: Handoff }) {
       scene.current = null;
       shownSection.set(null);
       switchDomeLightsThrough(null);
+      stopAmbient();
     };
   }, [router]);
 
@@ -343,6 +352,7 @@ function CabinStage({ handoff }: { handoff: Handoff }) {
       root.removeAttribute(HOME_ATTRIBUTE);
       switchThemeThrough(null);
       domeLightsStore.set(null);
+      ambientPickable.set(false);
     };
   }, [ready]);
 
