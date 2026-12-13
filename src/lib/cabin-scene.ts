@@ -61,7 +61,7 @@ export type CabinEvents = {
   onAmbientPick: (colour: AmbientColour) => void;
 };
 
-export type CabinView = { zoomed: boolean; tab: HomeSectionId };
+export type CabinView = { zoomed: boolean; tab: HomeSectionId; settings: boolean };
 
 export type CabinStart = {
   lighting: Lighting;
@@ -1112,11 +1112,15 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
   let settingsOpen = false;
   let ready = false;
   let zoomAsked = from.tab !== null;
-  const show = { light: () => {}, language: () => {}, tab: () => {}, ambient: () => {} };
+  const show = { light: () => {}, language: () => {}, tab: () => {}, ambient: () => {}, view: () => {} };
   const ask = (next: CabinLight) => {
     if (next.lighting === light.lighting && next.domeLights === light.domeLights) return;
     light = next;
     show.light();
+    if (next.lighting === 'day' && settingsOpen) {
+      settingsOpen = false;
+      show.view();
+    }
   };
   let probe: (() => CabinProbe) | undefined;
 
@@ -1294,8 +1298,8 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
 
       let reported: CabinView | null = null;
       const report = (zoomed: boolean) => {
-        if (reported?.zoomed === zoomed && reported.tab === tab) return;
-        reported = { zoomed, tab };
+        if (reported?.zoomed === zoomed && reported.tab === tab && reported.settings === settingsOpen) return;
+        reported = { zoomed, tab, settings: settingsOpen };
         events.onView(reported);
       };
       const seat = cabinCamera(dressed.screen, renderer, container, life, report);
@@ -1308,6 +1312,10 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
         }
         seat.setZoomed(true);
         report(seat.zoomed());
+      };
+      show.view = () => {
+        screen.paint();
+        if (ready) report(seat.zoomed());
       };
 
       cabinInput(
