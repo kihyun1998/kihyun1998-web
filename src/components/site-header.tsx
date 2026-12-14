@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
+import { AmbientLightPicker } from '@/components/ambient-light-picker';
 import { DomeLightsToggle } from '@/components/dome-lights-toggle';
 import { HomeNav } from '@/components/home-nav';
 import { LanguageToggle } from '@/components/language';
@@ -23,6 +24,7 @@ export function SiteHeader() {
         <LanguageToggle />
         <ThemeToggle />
         <DomeLightsToggle />
+        <AmbientLightPicker />
       </nav>
     </header>
   );

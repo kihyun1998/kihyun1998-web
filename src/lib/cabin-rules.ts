@@ -52,6 +52,24 @@ export const HINT_IDLE_MS = 3000;
 
 export const ACTED_KEY = 'cabin-acted';
 
+export const AMBIENT_KEY = 'cabin-ambient';
+
+export const AMBIENT_COLOURS = [
+  { id: 'purple', name: 'Purple', hex: '#8c3cff' },
+  { id: 'blue', name: 'Blue', hex: '#3c6bff' },
+  { id: 'cyan', name: 'Cyan', hex: '#20c8ff' },
+  { id: 'green', name: 'Green', hex: '#2fe07a' },
+  { id: 'amber', name: 'Amber', hex: '#ffa424' },
+  { id: 'red', name: 'Red', hex: '#ff3b4e' },
+  { id: 'pink', name: 'Pink', hex: '#ff4fc3' },
+] as const;
+
+export type AmbientColour = (typeof AMBIENT_COLOURS)[number];
+
+export function ambientFor(stored: string | null): AmbientColour {
+  return AMBIENT_COLOURS.find(({ id }) => id === stored) ?? AMBIENT_COLOURS[0];
+}
+
 export type HintState = {
   ready: boolean;
   idlePassed: boolean;

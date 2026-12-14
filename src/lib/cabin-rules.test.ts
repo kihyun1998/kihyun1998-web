@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import manifest from '../../public/cabin/manifest.json';
 import {
+  AMBIENT_COLOURS,
   LAYERS,
+  ambientFor,
   ORBIT_MARGIN,
   fileAddresses,
   fitOrbit,
@@ -734,5 +736,46 @@ describe('fileAddresses', () => {
     addresses.ask('tile-door.avif').leave();
     first.leave();
     expect(addresses.ask('tile-door.avif').address).toBe('tile-door.avif?retry=2');
+  });
+});
+
+describe('ambientFor', () => {
+  it('is purple with nothing stored', () => {
+    expect(ambientFor(null)).toEqual({ id: 'purple', name: 'Purple', hex: '#8c3cff' });
+  });
+
+  it('is the colour each of the seven stored values names', () => {
+    expect(
+      ['purple', 'blue', 'cyan', 'green', 'amber', 'red', 'pink'].map((stored) => {
+        const { name, hex } = ambientFor(stored);
+        return [name, hex];
+      }),
+    ).toEqual([
+      ['Purple', '#8c3cff'],
+      ['Blue', '#3c6bff'],
+      ['Cyan', '#20c8ff'],
+      ['Green', '#2fe07a'],
+      ['Amber', '#ffa424'],
+      ['Red', '#ff3b4e'],
+      ['Pink', '#ff4fc3'],
+    ]);
+  });
+
+  it('offers those seven, in that order', () => {
+    expect(AMBIENT_COLOURS.map(({ name }) => name)).toEqual([
+      'Purple',
+      'Blue',
+      'Cyan',
+      'Green',
+      'Amber',
+      'Red',
+      'Pink',
+    ]);
+  });
+
+  it('is purple for a stored value that names none of them', () => {
+    for (const stored of ['', 'Purple', '#20c8ff', 'teal', 'constructor', 'toString']) {
+      expect(ambientFor(stored).id).toBe('purple');
+    }
   });
 });

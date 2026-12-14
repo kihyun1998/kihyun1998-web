@@ -45,7 +45,7 @@ const shown = createValueStore<HomeSectionId | null>(null);
 export const shownSection = {
   subscribe: shown.subscribe,
   get: shown.get,
-  set(view: { zoomed: boolean; tab: HomeSectionId } | null) {
-    shown.set(view?.zoomed ? view.tab : null);
+  set(view: { zoomed: boolean; tab: HomeSectionId; settings?: boolean } | null) {
+    shown.set(view?.zoomed && !view.settings ? view.tab : null);
   },
 };

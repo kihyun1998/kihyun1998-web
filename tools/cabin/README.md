@@ -123,7 +123,7 @@ Reads `cabin.glb`, the four denoised lightmaps and the surface tiles from `out/`
   curve applied three times, in 8 bits (the manifest's `encoding`, `srgb-thrice`), as AVIF at quality 90. The page loads it as an sRGB texture
   with `flipY = false` on UV channel 1, decodes the sampled value from sRGB twice more in the shader, and multiplies
   the lightmap intensity by `scale`. At night it adds the ambient layer, decoded the same way, times its `scale`, the
-  night's level, the ambient strength and the ambient colour (`AMBIENT_COLOUR` in `src/lib/cabin-scene.ts`); while the
+  night's level, the ambient strength and the ambient colour the visitor picks (`AMBIENT_COLOURS` in `src/lib/cabin-rules.ts`); while the
   dome lights are on, by day or by night, it adds the dome layer the same way, times the lighting's level, the dome
   strength and the dome colour (`DOME_GLOW`). Why three times: `docs/map/home-room.md`, "The lightmaps hold linear light"; why AVIF: "The lightmap goes to what the seat sees".
 - `tex-<kind>.<hash>.avif`: each surface tile, as AVIF at quality 80. The page loads it as an sRGB texture and draws it

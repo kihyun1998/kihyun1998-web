@@ -32,6 +32,13 @@ describe('shownSection', () => {
     expect(shownSection.get()).toBe('projects');
   });
 
+  it("is null while the screen's settings page covers its tab", () => {
+    shownSection.set({ zoomed: true, tab: 'about', settings: true });
+    expect(shownSection.get()).toBeNull();
+    shownSection.set({ zoomed: true, tab: 'about', settings: false });
+    expect(shownSection.get()).toBe('about');
+  });
+
   it('is null at the seat, whatever tab the screen holds', () => {
     shownSection.set({ zoomed: true, tab: 'projects' });
     shownSection.set({ zoomed: false, tab: 'projects' });
