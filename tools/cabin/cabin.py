@@ -64,10 +64,12 @@ def box(name, size, loc, material, bevel=0.01, sub=0, rot=None):
 def cylinder(name, r, depth, loc, material, verts=24):
     bm = bmesh.new(); bmesh.ops.create_cone(bm, cap_ends=True, segments=verts, radius1=r, radius2=r, depth=depth)
     o = finish(mesh_from(name, bm), material, 0.003); o.location = loc; return o
-def grid(name, rows, material, sub=0, solid=0.0, keep=True):
-    bm = bmesh.new(); V = [[bm.verts.new(p) for p in r] for r in rows]
+def add_rows(bm, rows):
+    V = [[bm.verts.new(p) for p in r] for r in rows]
     for r0, r1 in zip(V, V[1:]):
         for k in range(len(r0) - 1): bm.faces.new((r0[k], r0[k + 1], r1[k + 1], r1[k]))
+def grid(name, rows, material, sub=0, solid=0.0, keep=True):
+    bm = bmesh.new(); add_rows(bm, rows)
     return finish(mesh_from(name, bm), material, 0, sub, solid, keep)
 def spline(pts, n=6):
     P = [Vector(p) for p in pts]; out = []
@@ -230,21 +232,32 @@ for j in range(25):
     rows.append(mirror(row))
 grid('body', rows, 'body', 1)
 
-TUB_Y0, TUB_Y1, TUB_X = 0.92, 1.30, 0.65
 box('floor', (1.6, WS_Y - 0.1 - BACK + 0.02, 0.03), (0, (WS_Y - 0.1 + BACK - 0.02) / 2, FLOOR), 'carpet', 0.005)
 box('partition', (1.58, 0.06, 1.0), (0, BACK, FLOOR + 0.5), 'darkGrey', 0.02)
-bm = bmesh.new(); bmesh.ops.create_cube(bm, size=1.0)
-for v in bm.verts:
-    v.co = Vector((v.co.x * 2 * TUB_X, TUB_Y0 + (v.co.y + 0.5) * (TUB_Y1 - TUB_Y0), FLOOR + 0.02 + (v.co.z + 0.5) * (DASH_LOW + 0.015 - FLOOR - 0.02)))
-bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.normal.z > 0.5 or f.normal.y < -0.5], context='FACES_ONLY')
-bm.edges.ensure_lookup_table()
-round_edges = [e for e in bm.edges if not e.is_boundary and all(v.co.y > TUB_Y1 - 0.01 for v in e.verts)]
-bmesh.ops.bevel(bm, geom=round_edges, offset=0.13, segments=7, profile=0.5, affect='EDGES', clamp_overlap=True)
-inside = Vector((0, (TUB_Y0 + TUB_Y1) / 2, (FLOOR + DASH_LOW) / 2))
-for f in bm.faces:
-    if f.normal.dot(inside - f.calc_center_median()) < 0: f.normal_flip()
-finish(mesh_from('tub', bm), 'carpet', 0, 0)
-box('dashUnder', (2 * TUB_X, TUB_Y1 - DASH_Y - 0.06, 0.02), (0, (TUB_Y1 + DASH_Y + 0.06) / 2, DASH_LOW + 0.012), 'darkGrey', 0.004)
+TUB_Z0, TUB_Z1 = FLOOR + 0.02, DASH_LOW + 0.015
+TUB_X, TUB_REAR, TUB_TOE = 0.65, BACK + 0.02, 1.17
+TOES_Y = 1.20
+TUB_CURVE_X, TUB_CURVE_Y, TUB_CURVE_Z = 0.25, 0.20, 0.30
+TUB_LEAN = 0.20
+TUB_FRONT = TUB_TOE + TUB_CURVE_Y + TUB_LEAN * (TUB_Z1 - TUB_Z0)
+def tub_point(u, core_y, nx, ny, out, z):
+    y = core_y + ny * (TUB_CURVE_Y * out + TUB_LEAN * (z - TUB_Z0))
+    return (u * (TUB_X + inset(1.0) - inset(y) - TUB_CURVE_X) + nx * TUB_CURVE_X * out, y, z)
+def build_tub(n_side=20, n_corner=12, n_front=5, n_curve=14, n_up=4):
+    ys = [TUB_REAR + (TUB_TOE - TUB_REAR) * i / n_side for i in range(n_side + 1)]
+    us = [i / n_front for i in range(n_front + 1)]
+    turn = [math.radians(90 * i / n_corner) for i in range(1, n_corner)]
+    around = [(u, TUB_TOE, 0, 1) for u in us] + [(1, TUB_TOE, math.sin(q), math.cos(q)) for q in turn] + [(1, y, 1, 0) for y in reversed(ys)]
+    top = TUB_Z0 + TUB_CURVE_Z
+    rise = [(math.sin(q), TUB_Z0 + TUB_CURVE_Z * (1 - math.cos(q))) for q in (math.radians(90 * j / n_curve) for j in range(n_curve + 1))]
+    rise += [(1.0, top + (TUB_Z1 - top) * j / n_up) for j in range(1, n_up + 1)]
+    bm = bmesh.new()
+    add_rows(bm, [mirror([tub_point(u, y, 0, 0, 0.0, TUB_Z0) for u in us]) for y in ys])
+    add_rows(bm, [mirror([tub_point(*c, out, z) for c in around]) for out, z in rise])
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
+    return finish(mesh_from('tub', bm), 'carpet', 0, 0)
+build_tub()
+box('dashUnder', (2 * TUB_X, TUB_FRONT - DASH_Y - 0.06, 0.02), (0, (TUB_FRONT + DASH_Y + 0.06) / 2, DASH_LOW + 0.012), 'darkGrey', 0.004)
 
 DECK_X, DECK_ON_SILL = 0.72, 0.01
 DECK_RISE, DECK_RUN, DECK_THICK = 0.03, WS_Y - DASH_Y - 0.05, 0.02
@@ -371,6 +384,9 @@ BAR_REAR, BAR_FRONT = 0.07, BLK_FRONT - 0.08
 def door_base(y, z):
     b = belt(y)
     return interp([(FLOOR, 0.79), (FLOOR + 0.05, 0.752), (FLOOR + 0.12, 0.746), (b - 0.10, 0.764), (b - 0.035, DOOR_X), (b, SILL_X)], z)
+def door_x(y, z): return door_base(y, z) - inset(y)
+def door_normal(x_of, s, y, z, h):
+    return Vector((-s, (x_of(y + h, z) - x_of(y - h, z)) / (2 * h), (x_of(y, z + h) - x_of(y, z - h)) / (2 * h))).normalized()
 def rbox(y, z, y0, y1, z0, z1, r):
     r = min(r, (z1 - z0) / 2, (y1 - y0) / 2)
     qy = max(y0 + r - y, y - (y1 - r), 0.0); qz = max(z0 + r - z, z - (z1 - r), 0.0)
@@ -403,7 +419,7 @@ def shoulder(y, z):
 def slot_edge(y, z): return slot_sdf(y, z) + 0.006
 def pan_crest(y, z): return pan_sdf(y, z) + PAN_STEP
 def card_x(y, z):
-    x = door_base(y, z) - inset(y)
+    x = door_x(y, z)
     x += PAN_DEPTH * smooth01(-pan_sdf(y, z) / PAN_STEP)
     t = min(1.0, max(0.0, -blk_sdf(y, z) / blk_rise(y, z)))
     x -= blk_depth(y, z) * (1 - (1 - t) ** 2)
@@ -452,18 +468,43 @@ for s in (-1, 1):
     me = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get())); o.modifiers.clear(); o.data = me
     if 'sharp_edge' in me.attributes: me.attributes.remove(me.attributes['sharp_edge'])
     me.validate(); me.update()
-    normals = []; h = 1e-4
+    normals = []
     for v in me.vertices:
         y, z = v.co.y, v.co.z
         if z <= FLOOR + 1e-5 or z >= belt(y) - 1e-5: normals.append(v.normal.copy()); continue
-        a = (card_x(y + h, z) - card_x(y - h, z)) / (2 * h); c = (card_x(y, z + h) - card_x(y, z - h)) / (2 * h)
-        normals.append(Vector((-s, a, c)).normalized())
+        normals.append(door_normal(card_x, s, y, z, 1e-4))
     me.normals_split_custom_set_from_vertices(normals)
     ry = BLK_FRONT - 0.09; rz = blk_edges(ry)[1] + 0.004
     box(f'release{s}', (0.010, 0.034, 0.016), (s * (card_x(ry, rz - 0.025) - 0.004), ry, rz), 'piano', 0.004)
     bar = [(y, blk_edges(y)[1] + 0.008) for y in (BAR_REAR + (BAR_FRONT - BAR_REAR) * i / 40 for i in range(41))]
     sweep(f'doorBar{s}', [(s * (card_x(y, z) - 0.003), y, z) for y, z in bar], [(-0.003, -0.0015), (0.003, -0.0015), (0.003, 0.0015), (-0.003, 0.0015)],
           lambda p, t, s=s: Vector((-s, 0, 0)), 'ambient')
+
+TUB_CLEAR, TUB_ALONG = 0.01, math.cos(math.radians(20))
+def check_tub(n_y=360, n_z=110):
+    o = bpy.data.objects['tub']; me = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    away = sum(f.normal.dot(Vector((0.0, min(f.center.y, TUB_TOE), (TUB_Z0 + TUB_Z1) / 2)) - f.center) <= 0 for f in me.polygons)
+    gaps = []; meets = []
+    for s in (-1, 1):
+        for y in (DOOR_Y0 + (DOOR_Y1 - DOOR_Y0) * i / n_y for i in range(n_y + 1)):
+            below = 0.0
+            for z in (TUB_Z0 + (DASH_LOW - TUB_Z0) * k / n_z for k in range(n_z + 1)):
+                hit, p, normal, _ = o.ray_cast(Vector((0, y, z)), Vector((s, 0, 0)))
+                if not hit: continue
+                gap = abs(p.x) - card_x(y, z)
+                if abs(normal.dot(door_normal(door_x, s, y, z, 1e-3))) > TUB_ALONG: gaps.append((gap, y, z))
+                if y < TUB_TOE and below < 0 <= gap: meets.append(z)
+                below = gap
+    gap, y, z = min(gaps, default=(-math.inf, 0.0, 0.0)); low, high = min(meets, default=math.nan), max(meets, default=math.nan)
+    print(f'MEASURE footwell walls that run along a door: nearest {gap * 1000:.1f} mm outside it (negative is inside), at y {y:.3f} z {z:.3f}; '
+          f'{away} of {len(me.polygons)} footwell faces turned away from the recess')
+    print(f'MEASURE footwell carpet meets the doors at z {low:.3f} to {high:.3f}, front at y {TUB_FRONT:.3f} under the dash, '
+          f'{(o.ray_cast(Vector((0, TOES_Y, TUB_Z1)), Vector((0, 0, -1)))[1].z - TUB_Z0) * 1000:.1f} mm above the floor at the toes, y {TOES_Y:.2f}')
+    if gap < TUB_CLEAR:
+        sys.exit(f'the footwell: a wall runs along a door {gap * 1000:.1f} mm outside it (negative is inside), at y {y:.3f} z {z:.3f}, and draws a jagged edge where it cuts through; '
+                 f'widen TUB_X or shorten TUB_CURVE_X until every wall is {TUB_CLEAR * 1000:.0f} mm outside')
+    if away: sys.exit(f'the footwell: {away} faces are turned away from the recess, so the bake would light the side nobody sees; reverse their corner order in build_tub')
+check_tub()
 
 M['grille'] = mat('grille', '#262626', 0.7)
 GRILLE_Y, GRILLE_Z = 0.95, 0.47
@@ -578,7 +619,7 @@ def shoot(prefix):
             if o.name in LEFT_SIDE: o.hide_render = c in (DOOR, SIDE)
             if o.name.startswith(SEATS): o.hide_render = (c is SIDE)
             if o.name.startswith(SEAT_BACKS_AND_PARTITION): o.hide_render = c in (FRONT, SIDE) or o.name in near
-            if o.name == 'body': o.hide_render = (c is SIDE)
+            if o.name in ('body', 'tub'): o.hide_render = (c is SIDE)
         sc.camera = c; sc.render.resolution_x, sc.render.resolution_y = w, h
         sc.render.filepath = os.path.join(OUT, f'{prefix}_{c.name}.png')
         t = time.time(); bpy.ops.render.render(write_still=True); print(f'TIME {prefix}_{c.name}_s {time.time() - t:.2f}')

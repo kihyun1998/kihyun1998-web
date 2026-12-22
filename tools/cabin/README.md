@@ -29,7 +29,7 @@ hide the seat backs the page hides from that eye, by `SEAT_BACK_NEAR`, a copy of
 `out/wb_front.png` (a centred front view like the maker's rider-guide image, seat backs left out), `out/wb_door.png`
 (through the open left door), `out/wb_corner.png` (a close look at where the right A-pillar meets the headliner),
 `out/wb_rdoor.png` (the right door from the left seat), `out/wb_side.png` (the right door card square on, the left
-side, the body and the seats left out), `out/wb_dashend.png` (the left end of the dash) and `out/wb_outside.png` (the
+side, the body, the footwell and the seats left out), `out/wb_dashend.png` (the left end of the dash) and `out/wb_outside.png` (the
 front three-quarter view of the maker's exterior image, for the hood and fenders). No Cycles, a few seconds. Workbench
 draws no transparency, so the side glass shows as opaque dark grey there.
 
@@ -38,6 +38,11 @@ door's length and the sill's height at both ends, the doors' face counts, how ma
 triangulation left out (0 is right), and which meshes reach into the page's eye
 box (`EYE_BOX`, a copy of `EYE_BOUNDS` in `src/lib/cabin-scene.ts`; keep the two the same), listing apart the seat-back
 parts, which the page hides while the eye is near them.
+
+In every mode the script first measures the footwell and prints how far its walls lie outside the doors, how many of its
+faces are turned away from the recess, where its carpet meets the doors, and how high the carpet stands at the toes. It
+stops with a message when a wall that runs along a door is nearer to it than `TUB_CLEAR`, or when any face is turned away.
+Why: `docs/map/home-room.md`, "The footwell under the dash".
 
 ## 2. Look at how the lightmap is shared out
 
