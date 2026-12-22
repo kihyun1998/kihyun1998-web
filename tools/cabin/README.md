@@ -11,6 +11,12 @@ measurements and traps are in `docs/map/home-room.md`.
 
 Intermediate files go to `tools/cabin/out/`, which git ignores. Set `CABIN_OUT` to use another directory.
 
+The lightmaps' tags are listed once, in `lightmap_tags.py`, which `cabin.py`, `bake_kaggle.py`, `denoise.py`,
+`compress.py` and `verify.py` import. To add a lightmap, add its tag there and, in `cabin.py`, the lights it is baked
+with; `cabin.py` stops before it writes `cabin.glb` when the lightmaps it baked are not the ones listed.
+The page draws a new layer only once `src/lib/cabin-rules.ts` names it in `LAYERS` and asks for it in `layersFor`;
+their tests in `cabin-rules.test.ts` change with them.
+
 ## 1. Preview a shape change locally
 
 ```sh
@@ -45,7 +51,7 @@ Joins the Cabin and lays out its lightmap UVs as the bake does, without Cycles (
 lines: how much of the map is covered, how much of the Cabin's area the page's eye never sees and what share of the map
 that takes, and for each part its area, the share of it that is seen, the nearest eye that sees it, its share of the
 map and its texel size. What the eye can see comes from the orbit the page fits in `EYE_BOX` round `ORBIT_C` with `ORBIT_MARGIN`, the zoom
-to the screen (`ZOOM_D`), the opening view's angles in `page_eyes` (the page works them out from its `OPENING_EYE`), `SEAT_BACK_NEAR`, the view's `FOV` and `MIN_FOV_ACROSS`
+to the screen (`ZOOM_D`), the opening view's eye (`OPENING_X` and `OPENING_Z`, the page's `OPENING_EYE`), `SEAT_BACK_NEAR`, the view's `FOV` and `MIN_FOV_ACROSS`
 and the sway (`SWAY`), all copies of the page's; keep them the same. `ASPECTS` is the range of window shapes the eyes
 cover. Why the map is shared this way: `docs/map/home-room.md`, "The lightmap goes to what the seat sees" and "The
 layout gets the room #32 left".
@@ -57,7 +63,8 @@ python3 tools/cabin/bake_kaggle.py            # 2048 px, 256 samples
 python3 tools/cabin/bake_kaggle.py 1024 64    # a quick look
 ```
 
-Pushes `cabin.py` to the private GPU kernel `kihyun1998/cabin-bake` (`KERNEL` in `bake_kaggle.py`), waits for the run, and
+Pushes `cabin.py` and `lightmap_tags.py` (`KERNEL_FILES` in `bake_kaggle.py`) to the private GPU kernel
+`kihyun1998/cabin-bake` (`KERNEL`), waits for the run, and
 downloads `cabin.glb`, `light_day.hdr`, `light_night.hdr`, `light_ambient.hdr`, `light_dome.hdr`, the ten views as Cycles day renders (`day_home.png` and
 so on) and the run log into `out/`, and removes the denoised lightmaps of the bake before. Each HDR holds the baked
 light as Cycles computed it, linear, with no colour curve. `light_ambient.hdr` is the night's ambient layer alone: the

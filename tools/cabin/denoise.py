@@ -1,10 +1,13 @@
 import bpy, sys, os, time
 
-OUT = os.environ.get('CABIN_OUT') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'out')
+HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
+from lightmap_tags import TAGS
+
+OUT = os.environ.get('CABIN_OUT') or os.path.join(HERE, 'out')
 args = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
 if len(args) % 2: sys.exit('give <in.hdr> <out.hdr> pairs')
 pairs = list(zip(args[0::2], args[1::2])) or [
-    (os.path.join(OUT, f'light_{tag}.hdr'), os.path.join(OUT, f'light_{tag}_dn.hdr')) for tag in ('day', 'night', 'ambient', 'dome')]
+    (os.path.join(OUT, f'light_{tag}.hdr'), os.path.join(OUT, f'light_{tag}_dn.hdr')) for tag in TAGS]
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 sc = bpy.context.scene

@@ -1,7 +1,9 @@
 import bpy, sys, os, json, hashlib, glob
 import numpy as np
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
+from lightmap_tags import TAGS
+
 SRC = os.environ.get('CABIN_OUT') or os.path.join(HERE, 'out')
 DST = os.path.join(HERE, '..', '..', 'public', 'cabin')
 args = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
@@ -50,7 +52,7 @@ def geometry():
     return publish(tmp, 'cabin', 'glb')
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
-manifest = {'lightmaps': {tag: lightmap(tag) for tag in ('day', 'night', 'ambient', 'dome')}}
+manifest = {'lightmaps': {tag: lightmap(tag) for tag in TAGS}}
 with open(os.path.join(SRC, 'textures.json')) as f: textures = json.load(f)
 manifest['textures'] = {kind: texture(kind, tile) for kind, tile in textures['kinds'].items()}
 manifest['surfaces'] = textures['materials']

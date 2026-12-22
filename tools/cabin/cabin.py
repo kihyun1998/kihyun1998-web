@@ -2,7 +2,10 @@
 import bpy, bmesh, math, mathutils, time, os, sys
 from mathutils import Vector, Matrix
 
-OUT = os.environ.get('CABIN_OUT') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'out')
+HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
+from lightmap_tags import TAGS
+
+OUT = os.environ.get('CABIN_OUT') or os.path.join(HERE, 'out')
 os.makedirs(OUT, exist_ok=True)
 args = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
 MODE = args[0] if args else 'wb'
@@ -511,7 +514,8 @@ def seat(x):
     for dx in (-0.08, 0.08): parts.append(cylinder(f'post{x}{dx}', 0.007, 0.07, (x + dx, SEAT_Y - 0.57, SEAT_Z + 0.665), 'midGrey', 10))
     SEAT_BACK_PARTS['SeatBackLeft' if x < 0 else 'SeatBackRight'] = parts
     box(f'base{x}', (0.5, 0.46, SEAT_Z - FLOOR - 0.12), (x, SEAT_Y - 0.08, (SEAT_Z - 0.12 + FLOOR) / 2), 'darkGrey', 0.02)
-seat(-0.375); seat(0.375)
+SEAT_X = 0.375
+seat(-SEAT_X); seat(SEAT_X)
 box('console', (0.15, 0.38, 0.1), (0, SEAT_Y, SEAT_Z - 0.08), 'darkGrey', 0.02, 1)
 for y in (0.13, 0.045): cylinder(f'cup{y}', 0.036, 0.012, (0, SEAT_Y + y, SEAT_Z - 0.025), 'piano')
 for y in (-0.06, -0.11): box(f'winSwitch{y}', (0.05, 0.035, 0.012), (0, SEAT_Y + y, SEAT_Z - 0.026), 'piano', 0.004)
@@ -534,15 +538,22 @@ def camera(name, loc, target, fov, fit='AUTO'):
     c.data.lens_unit = 'FOV'; c.data.sensor_fit = fit; c.data.angle = math.radians(fov); c.location = loc; c.data.clip_start = 0.02
     c.rotation_euler = (Vector(target) - Vector(loc)).to_track_quat('-Z', 'Y').to_euler(); return c
 ORBIT_C = (0, SCY, SCZ + 0.21)
-HOME = camera('home', (-0.375, 0.0278, 1.14), ORBIT_C, 60, 'VERTICAL')
+EYE_BOX = ((-0.61, -0.07, 0.82), (0.61, 0.6, 1.26))
+ORBIT_MARGIN = 0.02
+ORBIT_R = ORBIT_C[1] - EYE_BOX[0][1] - ORBIT_MARGIN
+def orbit_eye(az, polar): return Vector(ORBIT_C) + ORBIT_R * Vector((math.sin(polar) * math.sin(az), -math.sin(polar) * math.cos(az), math.cos(polar)))
+OPENING_X, OPENING_Z = -SEAT_X, 1.14
+OPENING_POLAR = math.acos((OPENING_Z - ORBIT_C[2]) / ORBIT_R)
+OPENING_AZIMUTH = math.asin((OPENING_X - ORBIT_C[0]) / (ORBIT_R * math.sin(OPENING_POLAR)))
+HOME = camera('home', orbit_eye(OPENING_AZIMUTH, OPENING_POLAR), ORBIT_C, 60, 'VERTICAL')
 FRONT = camera('front', (0.0, -0.3, 1.15), (0.0, 1.2, 0.86), 76)
 DOOR = camera('door', (-1.15, -0.1, 1.08), (0.25, 0.95, 0.62), 70)
 CORNER = camera('corner', (-0.2, 0.2, 1.12), (0.62, 0.95, 1.30), 50)
 RDOOR = camera('rdoor', (-0.38, 0.25, 1.12), (0.78, 0.42, 0.72), 82)
 SIDE = camera('side', (-8.0, 0.55, 0.8), (0.0, 0.55, 0.8), 16)
 DASHEND = camera('dashend', (-0.3, 0.45, 1.05), (-0.62, 1.05, 0.86), 50)
-LEFT = camera('left', (-0.5876, 0.1471, 1.14), ORBIT_C, 60, 'VERTICAL')
-RIGHT = camera('right', (0.5876, 0.1471, 1.14), ORBIT_C, 60, 'VERTICAL')
+LEFT = camera('left', (-0.5876, 0.1471, OPENING_Z), ORBIT_C, 60, 'VERTICAL')
+RIGHT = camera('right', (0.5876, 0.1471, OPENING_Z), ORBIT_C, 60, 'VERTICAL')
 OUTSIDE = camera('outside', (-3.0, 5.4, 1.7), (0.1, 1.5, 0.75), 34)
 SHOTS = [(HOME, 1470, 729), (LEFT, 1470, 729), (RIGHT, 1470, 729), (FRONT, 1280, 960), (DOOR, 1280, 720), (CORNER, 1280, 960),
          (RDOOR, 1280, 720), (SIDE, 1600, 800), (DASHEND, 1280, 720), (OUTSIDE, 1280, 960)]
@@ -573,7 +584,6 @@ def shoot(prefix):
         t = time.time(); bpy.ops.render.render(write_still=True); print(f'TIME {prefix}_{c.name}_s {time.time() - t:.2f}')
     for o in bpy.data.objects: o.hide_render = False
 
-EYE_BOX = ((-0.61, -0.07, 0.82), (0.61, 0.6, 1.26))
 def measure():
     dg = bpy.context.evaluated_depsgraph_get()
     def pts(name): o = bpy.data.objects[name]; return [o.matrix_world @ v.co for v in o.evaluated_get(dg).data.vertices]
@@ -595,8 +605,6 @@ def measure():
     backs = {o.name for parts in SEAT_BACK_PARTS.values() for o in parts}
     print('MEASURE inside the eye box:', sorted(inside - backs) or 'nothing', '| seat backs, hidden near the eye:', sorted(inside & backs) or 'none')
 
-ORBIT_MARGIN = 0.02
-ORBIT_R = ORBIT_C[1] - EYE_BOX[0][1] - ORBIT_MARGIN
 POLAR = [math.acos((EYE_BOX[i][2] - m - ORBIT_C[2]) / ORBIT_R) for i, m in ((1, ORBIT_MARGIN), (0, -ORBIT_MARGIN))]
 AZIMUTH = math.asin((EYE_BOX[1][0] - ORBIT_MARGIN) / ORBIT_R)
 FOV, MIN_FOV_ACROSS = 60, 40
@@ -614,17 +622,16 @@ KEEP = 0.03
 def page_eyes(n_az=29, n_polar=15):
     out = []; centre = Vector(ORBIT_C); screen = Vector((0, SCY, SCZ))
     sways = [Vector((sx * SWAY[0], 0, sz * SWAY[1])) for sx in (-1, 1) for sz in (-1, 1)]
-    def eye(az, polar): return centre + ORBIT_R * Vector((math.sin(polar) * math.sin(az), -math.sin(polar) * math.cos(az), math.cos(polar)))
     def add(at, target, edge):
         out.append((at, target))
         if edge: out.extend((at + s, target + s) for s in sways)
     for i in range(n_az):
         for j in range(n_polar):
-            add(eye(AZIMUTH * (2 * i / (n_az - 1) - 1), POLAR[0] + (POLAR[1] - POLAR[0]) * j / (n_polar - 1)), centre,
+            add(orbit_eye(AZIMUTH * (2 * i / (n_az - 1) - 1), POLAR[0] + (POLAR[1] - POLAR[0]) * j / (n_polar - 1)), centre,
                 i in (0, n_az - 1) or j in (0, n_polar - 1))
-    for az, polar in ((-AZIMUTH, POLAR[0]), (AZIMUTH, POLAR[0]), (-AZIMUTH, POLAR[1]), (AZIMUTH, POLAR[1]), (-0.3881, 1.4802)):
+    for az, polar in ((-AZIMUTH, POLAR[0]), (AZIMUTH, POLAR[0]), (-AZIMUTH, POLAR[1]), (AZIMUTH, POLAR[1]), (OPENING_AZIMUTH, OPENING_POLAR)):
         for d in ZOOM_D:
-            for z in (0.25, 0.5, 0.75, 1.0): add(eye(az, polar).lerp(Vector((0, SCY - d, SCZ)), z), centre.lerp(screen, z), True)
+            for z in (0.25, 0.5, 0.75, 1.0): add(orbit_eye(az, polar).lerp(Vector((0, SCY - d, SCZ)), z), centre.lerp(screen, z), True)
     return out
 def view_rays():
     out = []; step = math.tan(RAY_STEP)
@@ -811,6 +818,7 @@ shoot('day')
 for o in glass: o.hide_render = True
 cabin, _ = unwrap()
 
+baked = set()
 def bake(tag):
     img = bpy.data.images.new(f'light_{tag}', SIZE, SIZE, float_buffer=True)
     img.colorspace_settings.name = 'Non-Color'
@@ -823,6 +831,7 @@ def bake(tag):
     img.filepath_raw = os.path.join(OUT, f'light_{tag}.hdr'); img.file_format = 'HDR'; img.save()
     for m in cabin.data.materials:
         for n in [n for n in m.node_tree.nodes if n.type in ('TEX_IMAGE', 'UVMAP')]: m.node_tree.nodes.remove(n)
+    baked.add(tag)
 
 AMBIENT = {'foot': 3.0, 'bar': 10.0, 'strip': 6.0}
 DOME = 1.5
@@ -845,6 +854,7 @@ foot.hide_render = True
 M['dome'].node_tree.nodes['Principled BSDF'].inputs['Emission Color'].default_value = (1, 1, 1, 1); emission('dome', DOME)
 bake('dome')
 emission('dome', 0)
+if baked != set(TAGS): sys.exit(f'baked the lightmaps {sorted(baked)}, but lightmap_tags.py lists {sorted(TAGS)}')
 
 seat_backs = []
 for name in SEAT_BACK_PARTS:
