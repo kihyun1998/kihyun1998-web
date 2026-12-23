@@ -7,6 +7,7 @@ measurements and traps are in `docs/map/home-room.md`.
 ## What you need
 
 - Blender 5.3 (the commands below use `BLENDER=/Applications/Blender.app/Contents/MacOS/Blender`).
+  Blender exits 0 when a script raises; `--python-exit-code 1` makes it exit 1, and it has to come before `--python`.
 - Python 3 and the Kaggle CLI 2.x, signed in, for the bake only. If `kaggle` is not on `PATH`, put its path in `KAGGLE`.
 
 Intermediate files go to `tools/cabin/out/`, which git ignores. Set `CABIN_OUT` to use another directory.
@@ -20,7 +21,7 @@ their tests in `cabin-rules.test.ts` change with them.
 ## 1. Preview a shape change locally
 
 ```sh
-$BLENDER -b --factory-startup --python tools/cabin/cabin.py -- wb
+$BLENDER -b --factory-startup --python-exit-code 1 --python tools/cabin/cabin.py -- wb
 ```
 
 Writes ten Workbench previews: `out/wb_home.png` (the page's opening view: same eye, target and 60° height),
@@ -47,7 +48,7 @@ Why: `docs/map/home-room.md`, "The footwell under the dash".
 ## 2. Look at how the lightmap is shared out
 
 ```sh
-$BLENDER -b --factory-startup --python tools/cabin/cabin.py -- uv [size]
+$BLENDER -b --factory-startup --python-exit-code 1 --python tools/cabin/cabin.py -- uv [size]
 ```
 
 `size` is the lightmap's size in pixels, 2048 by default.
@@ -101,7 +102,7 @@ on the first of OptiX, CUDA or Metal that Blender finds, and writes the ten Cycl
 ## 4. Denoise
 
 ```sh
-$BLENDER -b --factory-startup --python tools/cabin/denoise.py
+$BLENDER -b --factory-startup --python-exit-code 1 --python tools/cabin/denoise.py
 ```
 
 Denoises the lightmaps with OIDN through Blender's compositor, on the CPU, without Cycles, and writes
@@ -111,7 +112,7 @@ denoises those pairs instead.
 ## 5. Make the surface textures
 
 ```sh
-$BLENDER -b --factory-startup --python tools/cabin/textures.py
+$BLENDER -b --factory-startup --python-exit-code 1 --python tools/cabin/textures.py
 ```
 
 Writes `out/tex_<kind>.png`, one seamless grey tile for each kind of surface (leather, felt, stipple, carpet), and
@@ -124,7 +125,7 @@ run needs the network. A few seconds; the tiles do not depend on the bake. Why t
 ## 6. Compress
 
 ```sh
-$BLENDER -b --factory-startup --python tools/cabin/compress.py [-- <lightmap quality> [<texture quality>]]
+$BLENDER -b --factory-startup --python-exit-code 1 --python tools/cabin/compress.py [-- <lightmap quality> [<texture quality>]]
 ```
 
 Reads `cabin.glb`, the denoised lightmaps and the surface tiles from `out/`, and replaces the files in
