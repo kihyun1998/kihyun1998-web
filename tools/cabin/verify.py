@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import hashlib, json, os, re, struct, sys
+from lightmap_tags import TAGS
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DIR = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, '..', '..', 'public', 'cabin')
@@ -74,8 +75,8 @@ for material, kind in surfaces.items():
     if materials is not None: check(material in materials, f'manifest: surface {material} is no material of {geo_name}')
 
 sizes = {}
-check(set(manifest['lightmaps']) == {'day', 'night', 'ambient', 'dome'},
-      f'manifest: lightmaps are {sorted(manifest["lightmaps"])}, expected ambient, day, dome and night')
+check(set(manifest['lightmaps']) == set(TAGS),
+      f'manifest: lightmaps are {sorted(manifest["lightmaps"])}, expected {sorted(TAGS)}')
 for tag, entry in manifest['lightmaps'].items():
     name = entry['file']; listed.add(name)
     data = versioned(name, f'light-{tag}', 'avif')

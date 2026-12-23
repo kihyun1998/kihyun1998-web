@@ -48,3 +48,4 @@ next-env.d.ts
 .mcp.json
 # Cabin bake intermediates (previews, raw GLB, HDR lightmaps); see tools/cabin/README.md
 /tools/cabin/out/
+__pycache__/

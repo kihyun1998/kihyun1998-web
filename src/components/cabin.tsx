@@ -22,6 +22,7 @@ import { focusHandoff, focusKeeper } from '@/lib/cabin-focus';
 import {
   ACTED_KEY,
   HINT_IDLE_MS,
+  domeLightsReport,
   homeFor,
   showsHint,
   type CabinLight,
@@ -256,7 +257,7 @@ function CabinStage({ handoff }: { handoff: Handoff }) {
     loadAmbientColour();
     const stopAmbient = ambientColour.subscribe(() => scene.current?.setAmbientColour(ambientColour.get()));
     const showLit = (light: CabinLight) => {
-      domeLightsStore.set(light.domeLights);
+      domeLightsStore.set(domeLightsReport(light));
       ambientPickable.set(light.lighting === 'night');
     };
     import('@/lib/cabin-scene')

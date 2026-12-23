@@ -2,7 +2,10 @@
 import bpy, bmesh, math, mathutils, time, os, sys
 from mathutils import Vector, Matrix
 
-OUT = os.environ.get('CABIN_OUT') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'out')
+HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
+from lightmap_tags import DOMES, TAGS
+
+OUT = os.environ.get('CABIN_OUT') or os.path.join(HERE, 'out')
 os.makedirs(OUT, exist_ok=True)
 args = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
 MODE = args[0] if args else 'wb'
@@ -29,7 +32,7 @@ M = {
     'dash': mat('dash', '#484848', 0.6), 'dashBand': mat('dashBand', '#787878', 0.6), 'darkGrey': mat('darkGrey', '#4a4a4a', 0.55), 'midGrey': mat('midGrey', '#6c6c6c', 0.45),
     'leather': mat('leather', '#434343', 0.42), 'carpet': mat('carpet', '#565656', 1.0),
     'piano': mat('piano', '#111111', 0.15, 0.3), 'strip': mat('strip', '#d9d2c6', 0.4, emit='#ffffff'),
-    'dome': mat('dome', '#e8e6e1', 0.5, emit='#fff1dc'), 'ambient': mat('ambient', '#d0d4dc', 0.4, emit='#ffffff'), 'red': mat('red', '#7d1d1d', 0.4),
+    **{k: mat(k, '#e8e6e1', 0.5, emit='#ffffff') for k in DOMES}, 'ambient': mat('ambient', '#d0d4dc', 0.4, emit='#ffffff'), 'red': mat('red', '#7d1d1d', 0.4),
     'screen': mat('screen', '#08080a', 0.2),
     'body': mat('body', '#6f5c3c', 0.35, 0.3), 'glass': mat('glass', '#1a1f1e', 0.05, alpha=0.25),
     'road': mat('road', '#a8a8a8', 0.9),
@@ -61,10 +64,12 @@ def box(name, size, loc, material, bevel=0.01, sub=0, rot=None):
 def cylinder(name, r, depth, loc, material, verts=24):
     bm = bmesh.new(); bmesh.ops.create_cone(bm, cap_ends=True, segments=verts, radius1=r, radius2=r, depth=depth)
     o = finish(mesh_from(name, bm), material, 0.003); o.location = loc; return o
-def grid(name, rows, material, sub=0, solid=0.0, keep=True):
-    bm = bmesh.new(); V = [[bm.verts.new(p) for p in r] for r in rows]
+def add_rows(bm, rows):
+    V = [[bm.verts.new(p) for p in r] for r in rows]
     for r0, r1 in zip(V, V[1:]):
         for k in range(len(r0) - 1): bm.faces.new((r0[k], r0[k + 1], r1[k + 1], r1[k]))
+def grid(name, rows, material, sub=0, solid=0.0, keep=True):
+    bm = bmesh.new(); add_rows(bm, rows)
     return finish(mesh_from(name, bm), material, 0, sub, solid, keep)
 def spline(pts, n=6):
     P = [Vector(p) for p in pts]; out = []
@@ -227,21 +232,32 @@ for j in range(25):
     rows.append(mirror(row))
 grid('body', rows, 'body', 1)
 
-TUB_Y0, TUB_Y1, TUB_X = 0.92, 1.30, 0.65
 box('floor', (1.6, WS_Y - 0.1 - BACK + 0.02, 0.03), (0, (WS_Y - 0.1 + BACK - 0.02) / 2, FLOOR), 'carpet', 0.005)
 box('partition', (1.58, 0.06, 1.0), (0, BACK, FLOOR + 0.5), 'darkGrey', 0.02)
-bm = bmesh.new(); bmesh.ops.create_cube(bm, size=1.0)
-for v in bm.verts:
-    v.co = Vector((v.co.x * 2 * TUB_X, TUB_Y0 + (v.co.y + 0.5) * (TUB_Y1 - TUB_Y0), FLOOR + 0.02 + (v.co.z + 0.5) * (DASH_LOW + 0.015 - FLOOR - 0.02)))
-bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.normal.z > 0.5 or f.normal.y < -0.5], context='FACES_ONLY')
-bm.edges.ensure_lookup_table()
-round_edges = [e for e in bm.edges if not e.is_boundary and all(v.co.y > TUB_Y1 - 0.01 for v in e.verts)]
-bmesh.ops.bevel(bm, geom=round_edges, offset=0.13, segments=7, profile=0.5, affect='EDGES', clamp_overlap=True)
-inside = Vector((0, (TUB_Y0 + TUB_Y1) / 2, (FLOOR + DASH_LOW) / 2))
-for f in bm.faces:
-    if f.normal.dot(inside - f.calc_center_median()) < 0: f.normal_flip()
-finish(mesh_from('tub', bm), 'carpet', 0, 0)
-box('dashUnder', (2 * TUB_X, TUB_Y1 - DASH_Y - 0.06, 0.02), (0, (TUB_Y1 + DASH_Y + 0.06) / 2, DASH_LOW + 0.012), 'darkGrey', 0.004)
+TUB_Z0, TUB_Z1 = FLOOR + 0.02, DASH_LOW + 0.015
+TUB_X, TUB_REAR, TUB_TOE = 0.65, BACK + 0.02, 1.17
+TOES_Y = 1.20
+TUB_CURVE_X, TUB_CURVE_Y, TUB_CURVE_Z = 0.25, 0.20, 0.30
+TUB_LEAN = 0.20
+TUB_FRONT = TUB_TOE + TUB_CURVE_Y + TUB_LEAN * (TUB_Z1 - TUB_Z0)
+def tub_point(u, core_y, nx, ny, out, z):
+    y = core_y + ny * (TUB_CURVE_Y * out + TUB_LEAN * (z - TUB_Z0))
+    return (u * (TUB_X + inset(1.0) - inset(y) - TUB_CURVE_X) + nx * TUB_CURVE_X * out, y, z)
+def build_tub(n_side=20, n_corner=12, n_front=5, n_curve=14, n_up=4):
+    ys = [TUB_REAR + (TUB_TOE - TUB_REAR) * i / n_side for i in range(n_side + 1)]
+    us = [i / n_front for i in range(n_front + 1)]
+    turn = [math.radians(90 * i / n_corner) for i in range(1, n_corner)]
+    around = [(u, TUB_TOE, 0, 1) for u in us] + [(1, TUB_TOE, math.sin(q), math.cos(q)) for q in turn] + [(1, y, 1, 0) for y in reversed(ys)]
+    top = TUB_Z0 + TUB_CURVE_Z
+    rise = [(math.sin(q), TUB_Z0 + TUB_CURVE_Z * (1 - math.cos(q))) for q in (math.radians(90 * j / n_curve) for j in range(n_curve + 1))]
+    rise += [(1.0, top + (TUB_Z1 - top) * j / n_up) for j in range(1, n_up + 1)]
+    bm = bmesh.new()
+    add_rows(bm, [mirror([tub_point(u, y, 0, 0, 0.0, TUB_Z0) for u in us]) for y in ys])
+    add_rows(bm, [mirror([tub_point(*c, out, z) for c in around]) for out, z in rise])
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
+    return finish(mesh_from('tub', bm), 'carpet', 0, 0)
+build_tub()
+box('dashUnder', (2 * TUB_X, TUB_FRONT - DASH_Y - 0.06, 0.02), (0, (TUB_FRONT + DASH_Y + 0.06) / 2, DASH_LOW + 0.012), 'darkGrey', 0.004)
 
 DECK_X, DECK_ON_SILL = 0.72, 0.01
 DECK_RISE, DECK_RUN, DECK_THICK = 0.03, WS_Y - DASH_Y - 0.05, 0.02
@@ -368,6 +384,9 @@ BAR_REAR, BAR_FRONT = 0.07, BLK_FRONT - 0.08
 def door_base(y, z):
     b = belt(y)
     return interp([(FLOOR, 0.79), (FLOOR + 0.05, 0.752), (FLOOR + 0.12, 0.746), (b - 0.10, 0.764), (b - 0.035, DOOR_X), (b, SILL_X)], z)
+def door_x(y, z): return door_base(y, z) - inset(y)
+def door_normal(x_of, s, y, z, h):
+    return Vector((-s, (x_of(y + h, z) - x_of(y - h, z)) / (2 * h), (x_of(y, z + h) - x_of(y, z - h)) / (2 * h))).normalized()
 def rbox(y, z, y0, y1, z0, z1, r):
     r = min(r, (z1 - z0) / 2, (y1 - y0) / 2)
     qy = max(y0 + r - y, y - (y1 - r), 0.0); qz = max(z0 + r - z, z - (z1 - r), 0.0)
@@ -400,7 +419,7 @@ def shoulder(y, z):
 def slot_edge(y, z): return slot_sdf(y, z) + 0.006
 def pan_crest(y, z): return pan_sdf(y, z) + PAN_STEP
 def card_x(y, z):
-    x = door_base(y, z) - inset(y)
+    x = door_x(y, z)
     x += PAN_DEPTH * smooth01(-pan_sdf(y, z) / PAN_STEP)
     t = min(1.0, max(0.0, -blk_sdf(y, z) / blk_rise(y, z)))
     x -= blk_depth(y, z) * (1 - (1 - t) ** 2)
@@ -449,18 +468,43 @@ for s in (-1, 1):
     me = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get())); o.modifiers.clear(); o.data = me
     if 'sharp_edge' in me.attributes: me.attributes.remove(me.attributes['sharp_edge'])
     me.validate(); me.update()
-    normals = []; h = 1e-4
+    normals = []
     for v in me.vertices:
         y, z = v.co.y, v.co.z
         if z <= FLOOR + 1e-5 or z >= belt(y) - 1e-5: normals.append(v.normal.copy()); continue
-        a = (card_x(y + h, z) - card_x(y - h, z)) / (2 * h); c = (card_x(y, z + h) - card_x(y, z - h)) / (2 * h)
-        normals.append(Vector((-s, a, c)).normalized())
+        normals.append(door_normal(card_x, s, y, z, 1e-4))
     me.normals_split_custom_set_from_vertices(normals)
     ry = BLK_FRONT - 0.09; rz = blk_edges(ry)[1] + 0.004
     box(f'release{s}', (0.010, 0.034, 0.016), (s * (card_x(ry, rz - 0.025) - 0.004), ry, rz), 'piano', 0.004)
     bar = [(y, blk_edges(y)[1] + 0.008) for y in (BAR_REAR + (BAR_FRONT - BAR_REAR) * i / 40 for i in range(41))]
     sweep(f'doorBar{s}', [(s * (card_x(y, z) - 0.003), y, z) for y, z in bar], [(-0.003, -0.0015), (0.003, -0.0015), (0.003, 0.0015), (-0.003, 0.0015)],
           lambda p, t, s=s: Vector((-s, 0, 0)), 'ambient')
+
+TUB_CLEAR, TUB_ALONG = 0.01, math.cos(math.radians(20))
+def check_tub(n_y=360, n_z=110):
+    o = bpy.data.objects['tub']; me = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    away = sum(f.normal.dot(Vector((0.0, min(f.center.y, TUB_TOE), (TUB_Z0 + TUB_Z1) / 2)) - f.center) <= 0 for f in me.polygons)
+    gaps = []; meets = []
+    for s in (-1, 1):
+        for y in (DOOR_Y0 + (DOOR_Y1 - DOOR_Y0) * i / n_y for i in range(n_y + 1)):
+            below = 0.0
+            for z in (TUB_Z0 + (DASH_LOW - TUB_Z0) * k / n_z for k in range(n_z + 1)):
+                hit, p, normal, _ = o.ray_cast(Vector((0, y, z)), Vector((s, 0, 0)))
+                if not hit: continue
+                gap = abs(p.x) - card_x(y, z)
+                if abs(normal.dot(door_normal(door_x, s, y, z, 1e-3))) > TUB_ALONG: gaps.append((gap, y, z))
+                if y < TUB_TOE and below < 0 <= gap: meets.append(z)
+                below = gap
+    gap, y, z = min(gaps, default=(-math.inf, 0.0, 0.0)); low, high = min(meets, default=math.nan), max(meets, default=math.nan)
+    print(f'MEASURE footwell walls that run along a door: nearest {gap * 1000:.1f} mm outside it (negative is inside), at y {y:.3f} z {z:.3f}; '
+          f'{away} of {len(me.polygons)} footwell faces turned away from the recess')
+    print(f'MEASURE footwell carpet meets the doors at z {low:.3f} to {high:.3f}, front at y {TUB_FRONT:.3f} under the dash, '
+          f'{(o.ray_cast(Vector((0, TOES_Y, TUB_Z1)), Vector((0, 0, -1)))[1].z - TUB_Z0) * 1000:.1f} mm above the floor at the toes, y {TOES_Y:.2f}')
+    if gap < TUB_CLEAR:
+        sys.exit(f'the footwell: a wall runs along a door {gap * 1000:.1f} mm outside it (negative is inside), at y {y:.3f} z {z:.3f}, and draws a jagged edge where it cuts through; '
+                 f'widen TUB_X or shorten TUB_CURVE_X until every wall is {TUB_CLEAR * 1000:.0f} mm outside')
+    if away: sys.exit(f'the footwell: {away} faces are turned away from the recess, so the bake would light the side nobody sees; reverse their corner order in build_tub')
+check_tub()
 
 M['grille'] = mat('grille', '#262626', 0.7)
 GRILLE_Y, GRILLE_Z = 0.95, 0.47
@@ -488,7 +532,7 @@ ribbon('windscreenTrim', *[[(TRIM_X * (i / 16 - 1), y, deck_z(y) + DECK_THICK / 
 
 for s in (-1, 1): box(f'visor{s}', (0.42, 0.17, 0.03), (s * 0.30, 0.69, 1.345), 'lightGrey', 0.012, 1, Matrix.Rotation(math.radians(18), 4, 'X').to_quaternion())
 box('overhead', (0.16, 0.25, 0.04), (0, 0.67, 1.352), 'lightGrey', 0.012, 1)
-for s in (-1, 1): box(f'dome{s}', (0.045, 0.06, 0.008), (s * 0.04, 0.6, 1.331), 'dome', 0.004)
+for k, s in zip(DOMES, (-1, 1), strict=True): box(k, (0.045, 0.06, 0.008), (s * 0.04, 0.6, 1.331), k, 0.004)
 box('stop', (0.022, 0.022, 0.008), (0, 0.6, 1.33), 'red', 0.004)
 bm = bmesh.new()
 top = [bm.verts.new((x, y, 1.335)) for x, y in ((-0.1, 0.66), (0.1, 0.66), (0.1, 0.78), (-0.1, 0.78))]
@@ -511,7 +555,8 @@ def seat(x):
     for dx in (-0.08, 0.08): parts.append(cylinder(f'post{x}{dx}', 0.007, 0.07, (x + dx, SEAT_Y - 0.57, SEAT_Z + 0.665), 'midGrey', 10))
     SEAT_BACK_PARTS['SeatBackLeft' if x < 0 else 'SeatBackRight'] = parts
     box(f'base{x}', (0.5, 0.46, SEAT_Z - FLOOR - 0.12), (x, SEAT_Y - 0.08, (SEAT_Z - 0.12 + FLOOR) / 2), 'darkGrey', 0.02)
-seat(-0.375); seat(0.375)
+SEAT_X = 0.375
+seat(-SEAT_X); seat(SEAT_X)
 box('console', (0.15, 0.38, 0.1), (0, SEAT_Y, SEAT_Z - 0.08), 'darkGrey', 0.02, 1)
 for y in (0.13, 0.045): cylinder(f'cup{y}', 0.036, 0.012, (0, SEAT_Y + y, SEAT_Z - 0.025), 'piano')
 for y in (-0.06, -0.11): box(f'winSwitch{y}', (0.05, 0.035, 0.012), (0, SEAT_Y + y, SEAT_Z - 0.026), 'piano', 0.004)
@@ -534,15 +579,22 @@ def camera(name, loc, target, fov, fit='AUTO'):
     c.data.lens_unit = 'FOV'; c.data.sensor_fit = fit; c.data.angle = math.radians(fov); c.location = loc; c.data.clip_start = 0.02
     c.rotation_euler = (Vector(target) - Vector(loc)).to_track_quat('-Z', 'Y').to_euler(); return c
 ORBIT_C = (0, SCY, SCZ + 0.21)
-HOME = camera('home', (-0.375, 0.0278, 1.14), ORBIT_C, 60, 'VERTICAL')
+EYE_BOX = ((-0.61, -0.07, 0.82), (0.61, 0.6, 1.26))
+ORBIT_MARGIN = 0.02
+ORBIT_R = ORBIT_C[1] - EYE_BOX[0][1] - ORBIT_MARGIN
+def orbit_eye(az, polar): return Vector(ORBIT_C) + ORBIT_R * Vector((math.sin(polar) * math.sin(az), -math.sin(polar) * math.cos(az), math.cos(polar)))
+OPENING_X, OPENING_Z = -SEAT_X, 1.14
+OPENING_POLAR = math.acos((OPENING_Z - ORBIT_C[2]) / ORBIT_R)
+OPENING_AZIMUTH = math.asin((OPENING_X - ORBIT_C[0]) / (ORBIT_R * math.sin(OPENING_POLAR)))
+HOME = camera('home', orbit_eye(OPENING_AZIMUTH, OPENING_POLAR), ORBIT_C, 60, 'VERTICAL')
 FRONT = camera('front', (0.0, -0.3, 1.15), (0.0, 1.2, 0.86), 76)
 DOOR = camera('door', (-1.15, -0.1, 1.08), (0.25, 0.95, 0.62), 70)
 CORNER = camera('corner', (-0.2, 0.2, 1.12), (0.62, 0.95, 1.30), 50)
 RDOOR = camera('rdoor', (-0.38, 0.25, 1.12), (0.78, 0.42, 0.72), 82)
 SIDE = camera('side', (-8.0, 0.55, 0.8), (0.0, 0.55, 0.8), 16)
 DASHEND = camera('dashend', (-0.3, 0.45, 1.05), (-0.62, 1.05, 0.86), 50)
-LEFT = camera('left', (-0.5876, 0.1471, 1.14), ORBIT_C, 60, 'VERTICAL')
-RIGHT = camera('right', (0.5876, 0.1471, 1.14), ORBIT_C, 60, 'VERTICAL')
+LEFT = camera('left', (-0.5876, 0.1471, OPENING_Z), ORBIT_C, 60, 'VERTICAL')
+RIGHT = camera('right', (0.5876, 0.1471, OPENING_Z), ORBIT_C, 60, 'VERTICAL')
 OUTSIDE = camera('outside', (-3.0, 5.4, 1.7), (0.1, 1.5, 0.75), 34)
 SHOTS = [(HOME, 1470, 729), (LEFT, 1470, 729), (RIGHT, 1470, 729), (FRONT, 1280, 960), (DOOR, 1280, 720), (CORNER, 1280, 960),
          (RDOOR, 1280, 720), (SIDE, 1600, 800), (DASHEND, 1280, 720), (OUTSIDE, 1280, 960)]
@@ -567,13 +619,12 @@ def shoot(prefix):
             if o.name in LEFT_SIDE: o.hide_render = c in (DOOR, SIDE)
             if o.name.startswith(SEATS): o.hide_render = (c is SIDE)
             if o.name.startswith(SEAT_BACKS_AND_PARTITION): o.hide_render = c in (FRONT, SIDE) or o.name in near
-            if o.name == 'body': o.hide_render = (c is SIDE)
+            if o.name in ('body', 'tub'): o.hide_render = (c is SIDE)
         sc.camera = c; sc.render.resolution_x, sc.render.resolution_y = w, h
         sc.render.filepath = os.path.join(OUT, f'{prefix}_{c.name}.png')
         t = time.time(); bpy.ops.render.render(write_still=True); print(f'TIME {prefix}_{c.name}_s {time.time() - t:.2f}')
     for o in bpy.data.objects: o.hide_render = False
 
-EYE_BOX = ((-0.61, -0.07, 0.82), (0.61, 0.6, 1.26))
 def measure():
     dg = bpy.context.evaluated_depsgraph_get()
     def pts(name): o = bpy.data.objects[name]; return [o.matrix_world @ v.co for v in o.evaluated_get(dg).data.vertices]
@@ -595,8 +646,6 @@ def measure():
     backs = {o.name for parts in SEAT_BACK_PARTS.values() for o in parts}
     print('MEASURE inside the eye box:', sorted(inside - backs) or 'nothing', '| seat backs, hidden near the eye:', sorted(inside & backs) or 'none')
 
-ORBIT_MARGIN = 0.02
-ORBIT_R = ORBIT_C[1] - EYE_BOX[0][1] - ORBIT_MARGIN
 POLAR = [math.acos((EYE_BOX[i][2] - m - ORBIT_C[2]) / ORBIT_R) for i, m in ((1, ORBIT_MARGIN), (0, -ORBIT_MARGIN))]
 AZIMUTH = math.asin((EYE_BOX[1][0] - ORBIT_MARGIN) / ORBIT_R)
 FOV, MIN_FOV_ACROSS = 60, 40
@@ -614,17 +663,16 @@ KEEP = 0.03
 def page_eyes(n_az=29, n_polar=15):
     out = []; centre = Vector(ORBIT_C); screen = Vector((0, SCY, SCZ))
     sways = [Vector((sx * SWAY[0], 0, sz * SWAY[1])) for sx in (-1, 1) for sz in (-1, 1)]
-    def eye(az, polar): return centre + ORBIT_R * Vector((math.sin(polar) * math.sin(az), -math.sin(polar) * math.cos(az), math.cos(polar)))
     def add(at, target, edge):
         out.append((at, target))
         if edge: out.extend((at + s, target + s) for s in sways)
     for i in range(n_az):
         for j in range(n_polar):
-            add(eye(AZIMUTH * (2 * i / (n_az - 1) - 1), POLAR[0] + (POLAR[1] - POLAR[0]) * j / (n_polar - 1)), centre,
+            add(orbit_eye(AZIMUTH * (2 * i / (n_az - 1) - 1), POLAR[0] + (POLAR[1] - POLAR[0]) * j / (n_polar - 1)), centre,
                 i in (0, n_az - 1) or j in (0, n_polar - 1))
-    for az, polar in ((-AZIMUTH, POLAR[0]), (AZIMUTH, POLAR[0]), (-AZIMUTH, POLAR[1]), (AZIMUTH, POLAR[1]), (-0.3881, 1.4802)):
+    for az, polar in ((-AZIMUTH, POLAR[0]), (AZIMUTH, POLAR[0]), (-AZIMUTH, POLAR[1]), (AZIMUTH, POLAR[1]), (OPENING_AZIMUTH, OPENING_POLAR)):
         for d in ZOOM_D:
-            for z in (0.25, 0.5, 0.75, 1.0): add(eye(az, polar).lerp(Vector((0, SCY - d, SCZ)), z), centre.lerp(screen, z), True)
+            for z in (0.25, 0.5, 0.75, 1.0): add(orbit_eye(az, polar).lerp(Vector((0, SCY - d, SCZ)), z), centre.lerp(screen, z), True)
     return out
 def view_rays():
     out = []; step = math.tan(RAY_STEP)
@@ -811,6 +859,7 @@ shoot('day')
 for o in glass: o.hide_render = True
 cabin, _ = unwrap()
 
+baked = set()
 def bake(tag):
     img = bpy.data.images.new(f'light_{tag}', SIZE, SIZE, float_buffer=True)
     img.colorspace_settings.name = 'Non-Color'
@@ -823,6 +872,7 @@ def bake(tag):
     img.filepath_raw = os.path.join(OUT, f'light_{tag}.hdr'); img.file_format = 'HDR'; img.save()
     for m in cabin.data.materials:
         for n in [n for n in m.node_tree.nodes if n.type in ('TEX_IMAGE', 'UVMAP')]: m.node_tree.nodes.remove(n)
+    baked.add(tag)
 
 AMBIENT = {'foot': 3.0, 'bar': 10.0, 'strip': 6.0}
 DOME = 1.5
@@ -842,9 +892,11 @@ foot.location = (0, DASH_Y + 0.03, DASH_LOW - 0.006); foot.rotation_euler = (mat
 bake('ambient')
 for k in ('strip', 'ambient'): emission(k, 0)
 foot.hide_render = True
-M['dome'].node_tree.nodes['Principled BSDF'].inputs['Emission Color'].default_value = (1, 1, 1, 1); emission('dome', DOME)
-bake('dome')
-emission('dome', 0)
+for k in DOMES:
+    emission(k, DOME)
+    bake(k)
+    emission(k, 0)
+if baked != set(TAGS): sys.exit(f'baked the lightmaps {sorted(baked)}, but lightmap_tags.py lists {sorted(TAGS)}')
 
 seat_backs = []
 for name in SEAT_BACK_PARTS:

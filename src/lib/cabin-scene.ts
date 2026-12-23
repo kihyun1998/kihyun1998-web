@@ -7,6 +7,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import manifest from '../../public/cabin/manifest.json';
 import {
   AMBIENT_COLOURS,
+  DOME_LIGHTS,
   LAYERS,
   ambientFor,
   fileAddresses,
@@ -25,6 +26,8 @@ import {
   type AmbientColour,
   type Bounds,
   type CabinLight,
+  type DomeLight,
+  type DomeLightsOn,
   type Layer,
   type LightDrawing,
   type SurfaceTextureEntry,
@@ -75,14 +78,14 @@ export type Cabin = {
   zoomOut: () => void;
   showTab: (tab: HomeSectionId) => void;
   setLighting: (lighting: Lighting) => void;
-  setDomeLights: (on: boolean) => void;
+  setDomeLights: (on: DomeLightsOn) => void;
   setAmbientColour: (colour: AmbientColour) => void;
   setLanguage: (language: Language) => void;
   dispose: () => void;
   probe?: () => CabinProbe;
 };
 
-export type CabinProbe = {
+export type CabinProbe = CabinLight & {
   gap: number;
   distance: number;
   azimuth: number;
@@ -90,13 +93,11 @@ export type CabinProbe = {
   zoomed: boolean;
   pixelRatio: number;
   tab: HomeSectionId;
-  lighting: Lighting;
-  domeLights: boolean;
   ambient: AmbientColour['id'];
   settingsOpen: boolean;
   paintCost: number;
   zones: { key: string; x: number; y: number }[];
-  lenses: { x: number; y: number }[];
+  lenses: Record<DomeLight, { x: number; y: number }> | null;
 };
 
 const ASSETS = '/cabin/';
@@ -170,7 +171,11 @@ const LIGHTMAPS: Record<LightmapTag, LightmapEntry> = manifest.lightmaps;
 type LoadedLightmap = { texture: THREE.Texture; scale: number };
 type LoadedLightmaps = Partial<Record<LightmapTag, LoadedLightmap>>;
 
-const LAYER_STRENGTHS: Record<Layer, 'ambient' | 'domeLight'> = { ambient: 'ambient', dome: 'domeLight' };
+const LAYER_STRENGTHS: Record<Layer, 'ambient' | 'domeLight'> = {
+  ambient: 'ambient',
+  domeLeft: 'domeLight',
+  domeRight: 'domeLight',
+};
 
 const PIXEL_RATIOS = [1.5, 1.25, 1];
 const STEP_DOWN_MS = 20;
@@ -530,9 +535,11 @@ function cabinScreen(
   return { texture, paint, zones: () => zones };
 }
 
+const domeLightNamed = (name: string) => DOME_LIGHTS.find((dome) => dome === name);
+
 function dressCabin(cabin: THREE.Object3D, screenTexture: THREE.Texture) {
   const lit: THREE.MeshStandardMaterial[] = [];
-  const domes: THREE.Mesh[] = [];
+  const domes = new Map<THREE.Object3D, DomeLight>();
   let screen: THREE.Mesh | null = null;
   cabin.traverse((object) => {
     const mesh = object as THREE.Mesh;
@@ -546,11 +553,14 @@ function dressCabin(cabin: THREE.Object3D, screenTexture: THREE.Texture) {
     if (mesh.name === 'Glass') return;
     for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
       lit.push(material as THREE.MeshStandardMaterial);
-      if (material.name === 'dome') domes.push(mesh);
+      const dome = domeLightNamed(material.name);
+      if (dome) domes.set(mesh, dome);
     }
   });
   if (!screen) throw new Error('The cabin has no mesh named Screen.');
-  if (domes.length === 0) throw new Error('The cabin has no mesh drawn in the dome material.');
+  for (const dome of DOME_LIGHTS) {
+    if (![...domes.values()].includes(dome)) throw new Error(`The cabin has no mesh drawn in the ${dome} material.`);
+  }
   const screenMesh: THREE.Mesh = screen;
   const seatBacks = SEAT_BACKS.map((name) => {
     const part = cabin.getObjectByName(name);
@@ -644,7 +654,7 @@ function lightmapLoader(load: LoadTexture) {
   return { lightmap, kept };
 }
 
-type Glow = { material: THREE.MeshStandardMaterial; level: 'ambientGlow' | 'domeGlow'; on?: 'domeLights' };
+type Glow = { material: THREE.MeshStandardMaterial; level: 'ambientGlow' | 'domeGlow'; on?: DomeLight };
 
 function cabinLighting(
   lit: THREE.MeshStandardMaterial[],
@@ -664,20 +674,25 @@ function cabinLighting(
     map: { value: noLight },
     light: { value: new THREE.Color(0, 0, 0) },
   }));
-  const colours: Record<Layer, THREE.Color> = { ambient: new THREE.Color(ambient), dome: new THREE.Color(DOME_GLOW) };
-  const levels: Record<Layer, number> = { ambient: 0, dome: 0 };
+  const colours: Record<Layer, THREE.Color> = {
+    ambient: new THREE.Color(ambient),
+    domeLeft: new THREE.Color(DOME_GLOW),
+    domeRight: new THREE.Color(DOME_GLOW),
+  };
+  const levels: Record<Layer, number> = { ambient: 0, domeLeft: 0, domeRight: 0 };
   const shine = ({ layer, light }: LayerUniforms) => light.value.copy(colours[layer]).multiplyScalar(levels[layer]);
   const shade = (shader: ShaderParts) => cabinLight(shader, layers);
   const glows: Glow[] = [];
   for (const material of lit) {
+    const dome = domeLightNamed(material.name);
     material.onBeforeCompile = shade;
     material.customProgramCacheKey = () => 'cabin-light';
     if (material.name === 'strip' || material.name === 'ambient') {
       material.emissive.copy(colours.ambient);
       glows.push({ material, level: 'ambientGlow' });
-    } else if (material.name === 'dome') {
+    } else if (dome) {
       material.emissive.set(DOME_GLOW);
-      glows.push({ material, level: 'domeGlow', on: 'domeLights' });
+      glows.push({ material, level: 'domeGlow', on: dome });
     }
   }
   let reflection: THREE.WebGLRenderTarget | null = null;
@@ -881,7 +896,7 @@ function cabinInput(
   canvas: HTMLCanvasElement,
   view: THREE.Camera,
   screen: THREE.Mesh,
-  domes: THREE.Mesh[],
+  domes: Map<THREE.Object3D, DomeLight>,
   zones: () => Zone[],
   zoomed: () => boolean,
   orbit: () => OrbitAngles,
@@ -892,7 +907,7 @@ function cabinInput(
     press: (tab: HomeSectionId | null) => void;
     pressSettings: () => void;
     pickColour: (colour: AmbientColour['id']) => void;
-    pressDome: () => void;
+    pressDome: (dome: DomeLight) => void;
     firstAct: () => void;
   },
   life: Life,
@@ -905,7 +920,7 @@ function cabinInput(
 
   const ray = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
-  const pressable = [screen, ...domes];
+  const pressable = [screen, ...domes.keys()];
   const pointAt = (event: PointerEvent): { press: PressPoint; zone: Zone | null } => {
     const bounds = canvas.getBoundingClientRect();
     pointer.set(
@@ -914,7 +929,7 @@ function cabinInput(
     );
     ray.setFromCamera(pointer, view);
     const hit = ray.intersectObjects(pressable, false)[0];
-    const on: Pressable | null = !hit ? null : hit.object === screen ? 'screen' : 'dome';
+    const on: Pressable | null = !hit ? null : (domes.get(hit.object) ?? 'screen');
     const uv = on === 'screen' ? hit.uv : undefined;
     return {
       press: { x: event.clientX, y: event.clientY, at: performance.now(), on },
@@ -945,8 +960,8 @@ function cabinInput(
       return;
     }
     act();
-    if (press.on === 'dome') {
-      on.pressDome();
+    if (press.on && press.on !== 'screen') {
+      on.pressDome(press.on);
       return;
     }
     if (zone?.kind === 'settings') {
@@ -975,7 +990,7 @@ function cabinInput(
     const { press, zone } = pointAt(event);
     on.hover(zone?.key ?? null);
     canvas.style.cursor =
-      zone || press.on === 'dome' || (press.on === 'screen' && !zoomed()) ? 'pointer' : zoomed() ? 'auto' : 'grab';
+      zone || (press.on && (press.on !== 'screen' || !zoomed())) ? 'pointer' : zoomed() ? 'auto' : 'grab';
   };
   const leave = () => on.hover(null);
   canvas.addEventListener('pointerdown', down);
@@ -1050,7 +1065,7 @@ function frameLoop(
 function cabinProbe(parts: {
   renderer: THREE.WebGLRenderer;
   seat: ReturnType<typeof cabinCamera>;
-  domes: THREE.Mesh[];
+  domes: Map<THREE.Object3D, DomeLight>;
   zones: () => Zone[];
   tab: () => HomeSectionId;
   light: () => CabinLight;
@@ -1066,16 +1081,12 @@ function cabinProbe(parts: {
     const seen = at.project(view);
     return { x: bounds.left + ((seen.x + 1) / 2) * bounds.width, y: bounds.top + ((1 - seen.y) / 2) * bounds.height };
   };
-  const lenses = parts.domes.flatMap((mesh) => {
-    const position = mesh.geometry.getAttribute('position');
-    const sides = [new THREE.Box3(), new THREE.Box3()];
-    const point = new THREE.Vector3();
-    for (let i = 0; i < position.count; i++) {
-      point.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld);
-      sides[point.x < 0 ? 0 : 1].expandByPoint(point);
-    }
-    return sides.filter((box) => !box.isEmpty()).map((box) => box.getCenter(new THREE.Vector3()).setY(box.min.y));
-  });
+  const lensAt = (which: DomeLight) => {
+    const box = new THREE.Box3();
+    for (const [mesh, dome] of parts.domes) if (dome === which) box.expandByObject(mesh);
+    return box.getCenter(new THREE.Vector3()).setY(box.min.y);
+  };
+  const lenses = { domeLeft: lensAt('domeLeft'), domeRight: lensAt('domeRight') };
   return () => ({
     gap: view.position.distanceTo(seat.camera.position),
     distance: view.position.distanceTo(target),
@@ -1097,7 +1108,7 @@ function cabinProbe(parts: {
       );
       return { key: zone.key, ...toPage(at) };
     }),
-    lenses: lenses.map((lens) => toPage(lens.clone())),
+    lenses: { domeLeft: toPage(lenses.domeLeft.clone()), domeRight: toPage(lenses.domeRight.clone()) },
   });
 }
 
@@ -1105,7 +1116,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
   let disposed = false;
   let stop = () => {};
   let zoomOut = () => {};
-  let light: CabinLight = { lighting: from.lighting, domeLights: false };
+  let light: CabinLight = { lighting: from.lighting, domeLeft: false, domeRight: false };
   let language = from.language;
   let tab: HomeSectionId = from.tab ?? 'about';
   let ambient = from.ambient;
@@ -1114,7 +1125,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
   let zoomAsked = from.tab !== null;
   const show = { light: () => {}, language: () => {}, tab: () => {}, ambient: () => {}, view: () => {} };
   const ask = (next: CabinLight) => {
-    if (next.lighting === light.lighting && next.domeLights === light.domeLights) return;
+    if (next.lighting === light.lighting && DOME_LIGHTS.every((dome) => next[dome] === light[dome])) return;
     light = next;
     show.light();
     if (next.lighting === 'day' && settingsOpen) {
@@ -1346,7 +1357,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
             show.tab();
           },
           pickColour: (id) => events.onAmbientPick(ambientFor(id)),
-          pressDome: () => ask({ ...light, domeLights: !drawing.light.domeLights }),
+          pressDome: (dome) => ask({ ...light, [dome]: !drawing.light[dome] }),
           firstAct: events.onFirstAct,
         },
         life,
@@ -1407,7 +1418,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
       show.tab();
     },
     setLighting: (lighting) => ask({ ...light, lighting }),
-    setDomeLights: (domeLights) => ask({ ...light, domeLights }),
+    setDomeLights: (on) => ask({ ...light, ...on }),
     setAmbientColour: (next) => {
       if (next.id === ambient.id) return;
       ambient = next;
@@ -1434,7 +1445,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
         settingsOpen,
         paintCost: 0,
         zones: [],
-        lenses: [],
+        lenses: null,
       };
   }
   return cabin;

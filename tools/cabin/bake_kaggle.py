@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 import json, os, re, secrets, subprocess, sys, tempfile, time
+from lightmap_tags import TAGS
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.environ.get('CABIN_OUT') or os.path.join(HERE, 'out')
 KAGGLE = os.environ.get('KAGGLE', 'kaggle')
 KERNEL = 'kihyun1998/cabin-bake'
+KERNEL_FILES = ('cabin.py', 'lightmap_tags.py')
 BLENDER = 'https://download.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz'
 BLENDER_SHA256 = 'https://download.blender.org/release/Blender5.3/blender-5.3.0.sha256'
 SIZE = int(sys.argv[1]) if len(sys.argv) > 1 else 2048
@@ -29,12 +31,14 @@ print('BLENDER_SHA256', want, flush=True)
 subprocess.run('mkdir blender && tar -xf b.tar.xz -C blender --strip-components=1 && rm b.tar.xz', shell=True, check=True)
 subprocess.run('apt-get -qq install -y libxkbcommon0 libsm6 libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 >/dev/null 2>&1', shell=True)
 print('SETUP_S', round(time.time() - t0, 1), flush=True)
-open('cabin.py', 'w').write({source!r})
+files = {files!r}
+for name, text in files.items():
+    with open(name, 'w') as f: f.write(text)
 r = subprocess.run(['./blender/blender', '-b', '--factory-startup', '--python', 'cabin.py', '--', 'bake', '{size}', '{samples}'],
                    capture_output=True, text=True, env=dict(os.environ, CABIN_OUT='/kaggle/working'))
 print('\\n'.join(l for l in r.stdout.splitlines() if l.startswith(('TIME', 'DONE', 'DEVICE'))), flush=True)
 if 'DONE' not in r.stdout: print(r.stdout[-4000:]); print(r.stderr[-3000:])
-subprocess.run('rm -rf blender cabin.py', shell=True)
+subprocess.run(['rm', '-rf', 'blender', '__pycache__', *files])
 print('TOTAL_S', round(time.time() - t0, 1))
 '''
 
@@ -54,10 +58,12 @@ def log_lines():
     return ''.join(r['data'] for r in records if r['stream_name'] == 'stdout').splitlines()
 
 run = secrets.token_hex(4)
-with open(os.path.join(HERE, 'cabin.py')) as f: source = f.read()
+files = {}
+for name in KERNEL_FILES:
+    with open(os.path.join(HERE, name)) as f: files[name] = f.read()
 with tempfile.TemporaryDirectory() as kernel:
     with open(os.path.join(kernel, 'run.py'), 'w') as f:
-        f.write(KERNEL_SCRIPT.format(run=run, blender=BLENDER, blender_sha256=BLENDER_SHA256, source=source,
+        f.write(KERNEL_SCRIPT.format(run=run, blender=BLENDER, blender_sha256=BLENDER_SHA256, files=files,
                                      size=SIZE, samples=SAMPLES))
     with open(os.path.join(kernel, 'kernel-metadata.json'), 'w') as f:
         json.dump({'id': KERNEL, 'title': KERNEL.split('/')[1], 'code_file': 'run.py', 'language': 'python',
@@ -92,7 +98,6 @@ while True:
     break
 
 print('\n'.join(l for l in lines if l.startswith(('BLENDER_SHA256', 'SETUP_S', 'DEVICE', 'TIME', 'DONE', 'TOTAL_S'))))
-TAGS = ('day', 'night', 'ambient', 'dome')
 missing = [n for n in ('cabin.glb', *(f'light_{tag}.hdr' for tag in TAGS)) if not os.path.isfile(os.path.join(OUT, n))]
 if missing or not any(l.startswith('DONE') for l in lines):
     sys.exit(f'the bake did not finish (missing: {", ".join(missing) or "nothing"}); see the log in {OUT}')
