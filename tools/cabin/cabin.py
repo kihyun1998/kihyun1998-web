@@ -3,7 +3,7 @@ import bpy, bmesh, math, mathutils, time, os, sys
 from mathutils import Vector, Matrix
 
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
-from lightmap_tags import TAGS
+from lightmap_tags import DOMES, TAGS
 
 OUT = os.environ.get('CABIN_OUT') or os.path.join(HERE, 'out')
 os.makedirs(OUT, exist_ok=True)
@@ -32,7 +32,7 @@ M = {
     'dash': mat('dash', '#484848', 0.6), 'dashBand': mat('dashBand', '#787878', 0.6), 'darkGrey': mat('darkGrey', '#4a4a4a', 0.55), 'midGrey': mat('midGrey', '#6c6c6c', 0.45),
     'leather': mat('leather', '#434343', 0.42), 'carpet': mat('carpet', '#565656', 1.0),
     'piano': mat('piano', '#111111', 0.15, 0.3), 'strip': mat('strip', '#d9d2c6', 0.4, emit='#ffffff'),
-    'dome': mat('dome', '#e8e6e1', 0.5, emit='#fff1dc'), 'ambient': mat('ambient', '#d0d4dc', 0.4, emit='#ffffff'), 'red': mat('red', '#7d1d1d', 0.4),
+    **{k: mat(k, '#e8e6e1', 0.5, emit='#ffffff') for k in DOMES}, 'ambient': mat('ambient', '#d0d4dc', 0.4, emit='#ffffff'), 'red': mat('red', '#7d1d1d', 0.4),
     'screen': mat('screen', '#08080a', 0.2),
     'body': mat('body', '#6f5c3c', 0.35, 0.3), 'glass': mat('glass', '#1a1f1e', 0.05, alpha=0.25),
     'road': mat('road', '#a8a8a8', 0.9),
@@ -532,7 +532,7 @@ ribbon('windscreenTrim', *[[(TRIM_X * (i / 16 - 1), y, deck_z(y) + DECK_THICK / 
 
 for s in (-1, 1): box(f'visor{s}', (0.42, 0.17, 0.03), (s * 0.30, 0.69, 1.345), 'lightGrey', 0.012, 1, Matrix.Rotation(math.radians(18), 4, 'X').to_quaternion())
 box('overhead', (0.16, 0.25, 0.04), (0, 0.67, 1.352), 'lightGrey', 0.012, 1)
-for s in (-1, 1): box(f'dome{s}', (0.045, 0.06, 0.008), (s * 0.04, 0.6, 1.331), 'dome', 0.004)
+for k, s in zip(DOMES, (-1, 1), strict=True): box(k, (0.045, 0.06, 0.008), (s * 0.04, 0.6, 1.331), k, 0.004)
 box('stop', (0.022, 0.022, 0.008), (0, 0.6, 1.33), 'red', 0.004)
 bm = bmesh.new()
 top = [bm.verts.new((x, y, 1.335)) for x, y in ((-0.1, 0.66), (0.1, 0.66), (0.1, 0.78), (-0.1, 0.78))]
@@ -892,9 +892,10 @@ foot.location = (0, DASH_Y + 0.03, DASH_LOW - 0.006); foot.rotation_euler = (mat
 bake('ambient')
 for k in ('strip', 'ambient'): emission(k, 0)
 foot.hide_render = True
-M['dome'].node_tree.nodes['Principled BSDF'].inputs['Emission Color'].default_value = (1, 1, 1, 1); emission('dome', DOME)
-bake('dome')
-emission('dome', 0)
+for k in DOMES:
+    emission(k, DOME)
+    bake(k)
+    emission(k, 0)
 if baked != set(TAGS): sys.exit(f'baked the lightmaps {sorted(baked)}, but lightmap_tags.py lists {sorted(TAGS)}')
 
 seat_backs = []

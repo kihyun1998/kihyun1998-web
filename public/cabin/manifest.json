@@ -1,23 +1,28 @@
 {
-  "geometry": "cabin.4fff1ff5.glb",
+  "geometry": "cabin.95000ab7.glb",
   "lightmaps": {
     "day": {
-      "file": "light-day.b8c011b3.avif",
+      "file": "light-day.78aa7da1.avif",
       "scale": 3.25,
       "encoding": "srgb-thrice"
     },
     "night": {
-      "file": "light-night.72426ad3.avif",
+      "file": "light-night.4308949f.avif",
       "scale": 1.75,
       "encoding": "srgb-thrice"
     },
     "ambient": {
-      "file": "light-ambient.41a151d5.avif",
-      "scale": 16.75,
+      "file": "light-ambient.2070ee33.avif",
+      "scale": 15.0,
       "encoding": "srgb-thrice"
     },
-    "dome": {
-      "file": "light-dome.77728162.avif",
+    "domeLeft": {
+      "file": "light-domeLeft.4cc8df6b.avif",
+      "scale": 3.0,
+      "encoding": "srgb-thrice"
+    },
+    "domeRight": {
+      "file": "light-domeRight.af4fa99b.avif",
       "scale": 3.0,
       "encoding": "srgb-thrice"
     }

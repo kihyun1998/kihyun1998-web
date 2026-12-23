@@ -1,1 +1,2 @@
-TAGS = ('day', 'night', 'ambient', 'dome')
+DOMES = ('domeLeft', 'domeRight')
+TAGS = ('day', 'night', 'ambient', *DOMES)

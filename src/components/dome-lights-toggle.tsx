@@ -4,18 +4,19 @@ import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { Lamp, LampCeiling } from 'lucide-react';
 import { THEME_TOGGLE_SELECTOR } from '@/components/theme-toggle';
 import { handFocus } from '@/lib/cabin-focus';
+import { domeLightsAfterPress, type DomeLightsReport } from '@/lib/cabin-rules';
 import { domeLights, switchDomeLights } from '@/lib/dome-lights';
 
 const noneOnServer = () => null;
 
 export function DomeLightsToggle() {
-  const on = useSyncExternalStore(domeLights.subscribe, domeLights.get, noneOnServer);
+  const report = useSyncExternalStore(domeLights.subscribe, domeLights.get, noneOnServer);
 
-  if (on === null) return null;
-  return <DomeLightsButton on={on} />;
+  if (report === null) return null;
+  return <DomeLightsButton report={report} />;
 }
 
-function DomeLightsButton({ on }: { on: boolean }) {
+function DomeLightsButton({ report }: { report: DomeLightsReport }) {
   const button = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const node = button.current!;
@@ -27,12 +28,12 @@ function DomeLightsButton({ on }: { on: boolean }) {
     <button
       ref={button}
       type="button"
-      onClick={() => switchDomeLights(!on)}
+      onClick={() => switchDomeLights(domeLightsAfterPress(report))}
       aria-label="Dome lights"
-      aria-pressed={on}
-      className={`transition-colors hover:text-foreground ${on ? 'text-foreground' : 'text-muted-foreground'}`}
+      aria-pressed={report}
+      className={`transition-colors hover:text-foreground ${report === false ? 'text-muted-foreground' : 'text-foreground'}`}
     >
-      {on ? <LampCeiling className="size-4" /> : <Lamp className="size-4" />}
+      {report === false ? <Lamp className="size-4" /> : <LampCeiling className="size-4" />}
     </button>
   );
 }

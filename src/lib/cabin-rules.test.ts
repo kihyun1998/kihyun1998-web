@@ -4,6 +4,8 @@ import {
   AMBIENT_COLOURS,
   LAYERS,
   ambientFor,
+  domeLightsAfterPress,
+  domeLightsReport,
   ORBIT_MARGIN,
   fileAddresses,
   fitOrbit,
@@ -41,8 +43,14 @@ describe('isTap', () => {
     expect(isTap(press)).toBe(true);
   });
 
-  it('counts a quick, still press on a dome lens as a tap', () => {
-    expect(isTap({ start: { ...press.start, on: 'dome' }, end: { ...press.end, on: 'dome' } })).toBe(true);
+  it('counts a quick, still press on either dome lens as a tap', () => {
+    for (const on of ['domeLeft', 'domeRight'] as const) {
+      expect(isTap({ start: { ...press.start, on }, end: { ...press.end, on } })).toBe(true);
+    }
+  });
+
+  it('rejects a press that starts on one dome lens and ends on the other', () => {
+    expect(isTap({ start: { ...press.start, on: 'domeLeft' }, end: { ...press.end, on: 'domeRight' } })).toBe(false);
   });
 
   it('rejects a drag that ends on the Cabin Screen but started off it', () => {
@@ -63,11 +71,11 @@ describe('isTap', () => {
   });
 
   it('rejects a press that starts on a dome lens and ends on the Cabin Screen', () => {
-    expect(isTap({ ...press, start: { ...press.start, on: 'dome' } })).toBe(false);
+    expect(isTap({ ...press, start: { ...press.start, on: 'domeLeft' } })).toBe(false);
   });
 
   it('rejects a press that starts on the Cabin Screen and ends on a dome lens', () => {
-    expect(isTap(ending({ on: 'dome' }))).toBe(false);
+    expect(isTap(ending({ on: 'domeLeft' }))).toBe(false);
   });
 
   it('allows the pointer to move exactly 5 px in a straight line, on neither axis alone', () => {
@@ -504,58 +512,113 @@ describe('lightmapColorSpace', () => {
 });
 
 describe('layersFor', () => {
+  const off = { domeLeft: false, domeRight: false };
+
   it('draws the day with the day lightmap alone while the dome lights are off', () => {
-    expect(layersFor({ lighting: 'day', domeLights: false })).toEqual([]);
+    expect(layersFor({ lighting: 'day', ...off })).toEqual([]);
   });
 
   it('draws the night with the night lightmap and the ambient layer while the dome lights are off', () => {
-    expect(layersFor({ lighting: 'night', domeLights: false })).toEqual(['ambient']);
+    expect(layersFor({ lighting: 'night', ...off })).toEqual(['ambient']);
   });
 
-  it('adds the dome layer to the day while the dome lights are on', () => {
-    expect(layersFor({ lighting: 'day', domeLights: true })).toEqual(['dome']);
+  it('adds only the left dome light\'s layer while it alone is on', () => {
+    expect(layersFor({ lighting: 'day', domeLeft: true, domeRight: false })).toEqual(['domeLeft']);
   });
 
-  it('adds the dome layer to the night, beside the ambient layer, while the dome lights are on', () => {
-    expect(layersFor({ lighting: 'night', domeLights: true })).toEqual(['ambient', 'dome']);
+  it('adds only the right dome light\'s layer, beside the ambient layer, while it alone is on at night', () => {
+    expect(layersFor({ lighting: 'night', domeLeft: false, domeRight: true })).toEqual(['ambient', 'domeRight']);
+  });
+
+  it('adds a layer for each dome light while both are on', () => {
+    expect(layersFor({ lighting: 'day', domeLeft: true, domeRight: true })).toEqual(['domeLeft', 'domeRight']);
   });
 
   it('names only layers the page knows', () => {
     for (const lighting of ['day', 'night'] as const) {
-      for (const domeLights of [false, true]) {
-        for (const layer of layersFor({ lighting, domeLights })) expect(LAYERS).toContain(layer);
-      }
+      for (const layer of layersFor({ lighting, domeLeft: true, domeRight: true })) expect(LAYERS).toContain(layer);
     }
   });
 
-  it('reads a committed manifest that lists day, night, the ambient layer and the dome layer', () => {
-    expect(Object.keys(manifest.lightmaps).sort()).toEqual(['ambient', 'day', 'dome', 'night']);
+  it('reads a committed manifest that lists day, night, the ambient layer and a layer for each dome light', () => {
+    expect(Object.keys(manifest.lightmaps).sort()).toEqual(['ambient', 'day', 'domeLeft', 'domeRight', 'night']);
+  });
+});
+
+describe('domeLightsReport', () => {
+  it('reports the dome lights off with both off', () => {
+    expect(domeLightsReport({ domeLeft: false, domeRight: false })).toBe(false);
+  });
+
+  it('reports them mixed with only one on, whichever it is', () => {
+    expect(domeLightsReport({ domeLeft: true, domeRight: false })).toBe('mixed');
+    expect(domeLightsReport({ domeLeft: false, domeRight: true })).toBe('mixed');
+  });
+
+  it('reports them on with both on', () => {
+    expect(domeLightsReport({ domeLeft: true, domeRight: true })).toBe(true);
+  });
+});
+
+describe('domeLightsAfterPress', () => {
+  it('turns both on from off and from mixed, and both off from on', () => {
+    expect(domeLightsAfterPress(false)).toEqual({ domeLeft: true, domeRight: true });
+    expect(domeLightsAfterPress('mixed')).toEqual({ domeLeft: true, domeRight: true });
+    expect(domeLightsAfterPress(true)).toEqual({ domeLeft: false, domeRight: false });
   });
 });
 
 describe('lightToDraw', () => {
-  const dayOff = { lighting: 'day', domeLights: false } as const;
-  const dayOn = { lighting: 'day', domeLights: true } as const;
-  const nightOff = { lighting: 'night', domeLights: false } as const;
-  const nightOn = { lighting: 'night', domeLights: true } as const;
+  const dayOff = { lighting: 'day', domeLeft: false, domeRight: false } as const;
+  const dayLeft = { ...dayOff, domeLeft: true } as const;
+  const dayRight = { ...dayOff, domeRight: true } as const;
+  const dayOn = { ...dayLeft, domeRight: true } as const;
+  const nightOff = { ...dayOff, lighting: 'night' } as const;
+  const nightOn = { ...dayOn, lighting: 'night' } as const;
+  const domeMaps = { domeLeft: 'left map', domeRight: 'right map' };
   const drawnDayOff = { light: dayOff, own: 'day map', layers: {} };
-  const drawnDayOn = { light: dayOn, own: 'day map', layers: { dome: 'dome map' } };
+  const drawnDayLeft = { light: dayLeft, own: 'day map', layers: { domeLeft: 'left map' } };
+  const drawnDayRight = { light: dayRight, own: 'day map', layers: { domeRight: 'right map' } };
+  const drawnDayOn = { light: dayOn, own: 'day map', layers: domeMaps };
   const drawnNightOff = { light: nightOff, own: 'night map', layers: { ambient: 'ambient map' } };
   const drawnNightWithoutAmbient = { light: nightOff, own: 'night map', layers: {} };
 
   it('draws the light asked for with the maps it needs once they have all loaded', () => {
-    expect(lightToDraw(nightOn, drawnDayOff, { night: 'night map', ambient: 'ambient map', dome: 'dome map' })).toStrictEqual({
+    expect(lightToDraw(nightOn, drawnDayOff, { night: 'night map', ambient: 'ambient map', ...domeMaps })).toStrictEqual({
       light: nightOn,
       own: 'night map',
-      layers: { ambient: 'ambient map', dome: 'dome map' },
+      layers: { ambient: 'ambient map', ...domeMaps },
     });
   });
 
-  it('keeps the dome lights as drawn when the dome layer fails to load', () => {
+  it('switches one dome light on and leaves the other off', () => {
+    expect(lightToDraw(dayLeft, drawnDayOff, { day: 'day map', domeLeft: 'left map' })).toStrictEqual(drawnDayLeft);
+    expect(lightToDraw(dayRight, drawnDayOff, { day: 'day map', domeRight: 'right map' })).toStrictEqual(drawnDayRight);
+  });
+
+  it('switches one dome light off and leaves the other on', () => {
+    expect(lightToDraw(dayRight, drawnDayOn, { day: 'day map', domeRight: 'right map' })).toStrictEqual(drawnDayRight);
+    expect(lightToDraw(dayLeft, drawnDayOn, { day: 'day map', domeLeft: 'left map' })).toStrictEqual(drawnDayLeft);
+  });
+
+  it('keeps the dome lights as drawn when both their layers fail to load', () => {
     expect(lightToDraw(dayOn, drawnDayOff, { day: 'day map' })).toStrictEqual(drawnDayOff);
   });
 
-  it('draws a lighting asked with a failed dome layer, keeping the dome lights as drawn', () => {
+  it('keeps a dome light whose layer failed as drawn and still switches the other', () => {
+    expect(lightToDraw(dayOn, drawnDayOff, { day: 'day map', domeRight: 'right map' })).toStrictEqual(drawnDayRight);
+    expect(lightToDraw(dayOn, drawnDayOff, { day: 'day map', domeLeft: 'left map' })).toStrictEqual(drawnDayLeft);
+  });
+
+  it('keeps a dome light that is on, from the map drawn, when its layer fails as the other switches on', () => {
+    expect(lightToDraw(dayOn, drawnDayLeft, { day: 'day map', domeRight: 'right map' })).toStrictEqual(drawnDayOn);
+  });
+
+  it('switches one dome light off though the layer of the other, asked on, failed', () => {
+    expect(lightToDraw(dayRight, drawnDayLeft, { day: 'day map' })).toStrictEqual(drawnDayOff);
+  });
+
+  it('draws a lighting asked with failed dome layers, keeping the dome lights as drawn', () => {
     expect(lightToDraw(nightOn, drawnDayOff, { night: 'night map', ambient: 'ambient map' })).toStrictEqual(drawnNightOff);
   });
 
@@ -563,32 +626,28 @@ describe('lightToDraw', () => {
     expect(lightToDraw(nightOff, drawnDayOff, { ambient: 'ambient map' })).toStrictEqual(drawnDayOff);
   });
 
-  it('applies a dome lights change asked with a failed lighting when the dome layer loaded', () => {
-    expect(lightToDraw(nightOn, drawnDayOff, { ambient: 'ambient map', dome: 'dome map' })).toStrictEqual({
-      light: dayOn,
-      own: 'day map',
-      layers: { dome: 'dome map' },
-    });
+  it('applies a dome lights change asked with a failed lighting when the dome layers loaded', () => {
+    expect(lightToDraw(nightOn, drawnDayOff, { ambient: 'ambient map', ...domeMaps })).toStrictEqual(drawnDayOn);
   });
 
   it('applies switching the dome lights off with a failed lighting, since it needs no file', () => {
     expect(lightToDraw(nightOff, drawnDayOn, {})).toStrictEqual(drawnDayOff);
   });
 
-  it('keeps the light as drawn when both the lighting and the dome layer fail to load', () => {
+  it('keeps the light as drawn when both the lighting and the dome layers fail to load', () => {
     expect(lightToDraw(nightOn, drawnDayOff, { ambient: 'ambient map' })).toStrictEqual(drawnDayOff);
   });
 
   it('keeps the dome lights on, from the maps drawn, when a lighting change fails', () => {
-    expect(lightToDraw(nightOn, drawnDayOn, { ambient: 'ambient map', dome: 'dome map' })).toStrictEqual(drawnDayOn);
+    expect(lightToDraw(nightOn, drawnDayOn, { ambient: 'ambient map', ...domeMaps })).toStrictEqual(drawnDayOn);
   });
 
   it('draws the night without the ambient layer when that layer fails to load', () => {
     expect(lightToDraw(nightOff, drawnDayOff, { night: 'night map' })).toStrictEqual(drawnNightWithoutAmbient);
-    expect(lightToDraw(nightOn, drawnNightWithoutAmbient, { night: 'night map', dome: 'dome map' })).toStrictEqual({
+    expect(lightToDraw(nightOn, drawnNightWithoutAmbient, { night: 'night map', ...domeMaps })).toStrictEqual({
       light: nightOn,
       own: 'night map',
-      layers: { dome: 'dome map' },
+      layers: domeMaps,
     });
   });
 
@@ -598,15 +657,15 @@ describe('lightToDraw', () => {
 
   it('keeps the night with its ambient layer, from the maps drawn, when a switch to the day fails', () => {
     expect(lightToDraw(dayOff, drawnNightOff, {})).toStrictEqual(drawnNightOff);
-    expect(lightToDraw(dayOn, drawnNightOff, { dome: 'dome map' })).toStrictEqual({
+    expect(lightToDraw(dayOn, drawnNightOff, domeMaps)).toStrictEqual({
       light: nightOn,
       own: 'night map',
-      layers: { ambient: 'ambient map', dome: 'dome map' },
+      layers: { ambient: 'ambient map', ...domeMaps },
     });
   });
 
   it('draws no layer the light does not need, though its map loaded', () => {
-    expect(lightToDraw(dayOff, drawnNightOff, { day: 'day map', ambient: 'ambient map', dome: 'dome map' })).toStrictEqual(
+    expect(lightToDraw(dayOff, drawnNightOff, { day: 'day map', ambient: 'ambient map', ...domeMaps })).toStrictEqual(
       drawnDayOff,
     );
   });

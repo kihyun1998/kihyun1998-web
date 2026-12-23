@@ -1,7 +1,7 @@
 export const TAP_MAX_MOVE_PX = 5;
 export const TAP_MAX_HOLD_MS = 400;
 
-export type Pressable = 'screen' | 'dome';
+export type Pressable = 'screen' | DomeLight;
 
 export type PressPoint = { x: number; y: number; at: number; on: Pressable | null };
 
@@ -170,19 +170,35 @@ export function lightmapColorSpace(encoding: string | undefined): 'srgb' {
   throw new Error(`The Cabin does not know the lightmap encoding ${JSON.stringify(encoding)}.`);
 }
 
-export const LAYERS = ['ambient', 'dome'] as const;
+export const DOME_LIGHTS = ['domeLeft', 'domeRight'] as const;
+
+export type DomeLight = (typeof DOME_LIGHTS)[number];
+
+export const LAYERS = ['ambient', ...DOME_LIGHTS] as const;
 
 export type Layer = (typeof LAYERS)[number];
 
 export type LightmapTag = Lighting | Layer;
 
-export type CabinLight = { lighting: Lighting; domeLights: boolean };
+export type DomeLightsOn = Record<DomeLight, boolean>;
 
-export function layersFor({ lighting, domeLights }: CabinLight): Layer[] {
-  const layers: Layer[] = [];
-  if (lighting === 'night') layers.push('ambient');
-  if (domeLights) layers.push('dome');
-  return layers;
+export type CabinLight = { lighting: Lighting } & DomeLightsOn;
+
+export type DomeLightsReport = boolean | 'mixed';
+
+export function domeLightsReport(light: DomeLightsOn): DomeLightsReport {
+  if (light.domeLeft !== light.domeRight) return 'mixed';
+  return light.domeLeft;
+}
+
+export function domeLightsAfterPress(report: DomeLightsReport): DomeLightsOn {
+  const on = report !== true;
+  return { domeLeft: on, domeRight: on };
+}
+
+export function layersFor(light: CabinLight): Layer[] {
+  const layers: Layer[] = DOME_LIGHTS.filter((dome) => light[dome]);
+  return light.lighting === 'night' ? ['ambient', ...layers] : layers;
 }
 
 export type LightDrawing<T> = { light: CabinLight; own: T; layers: Partial<Record<Layer, T>> };
@@ -194,9 +210,12 @@ export function lightToDraw<T>(
 ): LightDrawing<T> {
   const askedOwn = loaded[asked.lighting];
   const light: CabinLight = {
+    ...asked,
     lighting: askedOwn === undefined ? drawn.light.lighting : asked.lighting,
-    domeLights: asked.domeLights && loaded.dome === undefined ? drawn.light.domeLights : asked.domeLights,
   };
+  for (const dome of DOME_LIGHTS) {
+    if (asked[dome] && loaded[dome] === undefined) light[dome] = drawn.light[dome];
+  }
   const own = askedOwn ?? drawn.own;
   const layers: Partial<Record<Layer, T>> = {};
   for (const layer of layersFor(light)) {
