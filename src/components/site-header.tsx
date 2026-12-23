@@ -4,6 +4,7 @@ import { AmbientLightPicker } from '@/components/ambient-light-picker';
 import { DomeLightsToggle } from '@/components/dome-lights-toggle';
 import { HomeNav } from '@/components/home-nav';
 import { LanguageToggle } from '@/components/language';
+import { PartsHeader } from '@/components/parts-prototype';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { BLOG_URL, GITHUB_URL } from '@/lib/site';
 
@@ -25,6 +26,7 @@ export function SiteHeader() {
         <ThemeToggle />
         <DomeLightsToggle />
         <AmbientLightPicker />
+        <PartsHeader />
       </nav>
     </header>
   );

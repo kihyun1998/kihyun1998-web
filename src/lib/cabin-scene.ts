@@ -49,6 +49,8 @@ import {
 } from './cabin-screen';
 import { afterVisibleTime } from './cabin-cover';
 import type { HomeSectionId } from './home';
+import { movingParts } from './parts-prototype';
+import { partsStore } from './parts-prototype-store';
 import type { Language } from './i18n';
 
 export type CabinEvents = {
@@ -897,6 +899,7 @@ function cabinInput(
   view: THREE.Camera,
   screen: THREE.Mesh,
   domes: Map<THREE.Object3D, DomeLight>,
+  parts: ReturnType<typeof movingParts>,
   zones: () => Zone[],
   zoomed: () => boolean,
   orbit: () => OrbitAngles,
@@ -920,7 +923,7 @@ function cabinInput(
 
   const ray = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
-  const pressable = [screen, ...domes.keys()];
+  const pressable = [screen, ...domes.keys(), ...parts.pressable.keys()];
   const pointAt = (event: PointerEvent): { press: PressPoint; zone: Zone | null } => {
     const bounds = canvas.getBoundingClientRect();
     pointer.set(
@@ -928,9 +931,10 @@ function cabinInput(
       -((event.clientY - bounds.top) / bounds.height) * 2 + 1,
     );
     ray.setFromCamera(pointer, view);
-    const hit = ray.intersectObjects(pressable, false)[0];
-    const on: Pressable | null = !hit ? null : (domes.get(hit.object) ?? 'screen');
-    const uv = on === 'screen' ? hit.uv : undefined;
+    const first = ray.intersectObjects(pressable, false)[0];
+    const hit = first && !parts.covered(ray, first) ? first : undefined;
+    const on: Pressable | null = !hit ? null : (domes.get(hit.object) ?? parts.pressable.get(hit.object) ?? 'screen');
+    const uv = on === 'screen' ? hit?.uv : undefined;
     return {
       press: { x: event.clientX, y: event.clientY, at: performance.now(), on },
       zone: uv ? zoneAt(zones(), uv.x * SCREEN_WIDTH, uv.y * SCREEN_HEIGHT) : null,
@@ -960,8 +964,12 @@ function cabinInput(
       return;
     }
     act();
+    if (press.on && press.on in partsStore.get()) {
+      parts.press(press.on as Parameters<typeof parts.press>[0]);
+      return;
+    }
     if (press.on && press.on !== 'screen') {
-      on.pressDome(press.on);
+      on.pressDome(press.on as DomeLight);
       return;
     }
     if (zone?.kind === 'settings') {
@@ -1289,6 +1297,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
         if (ready) events.onLit(which);
       });
       cabinScene.add(cabin);
+      const parts = movingParts(cabin);
       surfaceTiles(dressed.lit, lights.shade, textures.load, life);
       lights.light(firstDrawing);
       show.light = () => {
@@ -1334,6 +1343,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
         seat.view,
         dressed.screen,
         dressed.domes,
+        parts,
         screen.zones,
         seat.zoomed,
         () => ({ azimuth: seat.controls.getAzimuthalAngle(), polar: seat.controls.getPolarAngle() }),
@@ -1372,6 +1382,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
           const elapsed = Math.min(0.05, (now - last) / 1000);
           last = now;
           street.advance(speedAt(now) * elapsed);
+          parts.advance(elapsed);
           seat.place(now);
           const eye = seat.view.position;
           for (const { part, box } of dressed.seatBacks) part.visible = !isNear(box, eye, SEAT_BACK_NEAR);

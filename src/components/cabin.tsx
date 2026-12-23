@@ -36,6 +36,7 @@ import { domeLights as domeLightsStore, switchDomeLightsThrough } from '@/lib/do
 import { HOME_SECTION_EVENT, sectionFromHash, shownSection } from '@/lib/home';
 import { isDarkNow, setDark, switchThemeThrough, themeStore } from '@/lib/theme';
 import { focusSectionLink } from '@/components/home-nav';
+import { PartsStage } from '@/components/parts-prototype';
 import { useLanguage } from '@/components/language';
 
 const HOME_ATTRIBUTE = 'data-home';
@@ -411,6 +412,7 @@ function CabinStage({ handoff }: { handoff: Handoff }) {
           Back
         </button>
       )}
+      <PartsStage ready={ready} />
       <Hint shown={showsHint({ ready, idlePassed, acted, actedBefore, zoomed, lost })} fades={!zoomed} />
     </div>
   );

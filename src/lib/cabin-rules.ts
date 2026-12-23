@@ -1,7 +1,9 @@
+import type { CabinPart } from './parts-prototype-store';
+
 export const TAP_MAX_MOVE_PX = 5;
 export const TAP_MAX_HOLD_MS = 400;
 
-export type Pressable = 'screen' | DomeLight;
+export type Pressable = 'screen' | DomeLight | CabinPart;
 
 export type PressPoint = { x: number; y: number; at: number; on: Pressable | null };
 
