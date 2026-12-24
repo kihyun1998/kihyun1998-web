@@ -1,28 +1,28 @@
 {
-  "geometry": "cabin.95000ab7.glb",
+  "geometry": "cabin.95653eca.glb",
   "lightmaps": {
     "day": {
-      "file": "light-day.78aa7da1.avif",
+      "file": "light-day.fd988e17.avif",
       "scale": 3.25,
       "encoding": "srgb-thrice"
     },
     "night": {
-      "file": "light-night.4308949f.avif",
-      "scale": 1.75,
+      "file": "light-night.2fd6506d.avif",
+      "scale": 1.5,
       "encoding": "srgb-thrice"
     },
     "ambient": {
-      "file": "light-ambient.2070ee33.avif",
-      "scale": 15.0,
+      "file": "light-ambient.83b7b841.avif",
+      "scale": 17.5,
       "encoding": "srgb-thrice"
     },
     "domeLeft": {
-      "file": "light-domeLeft.4cc8df6b.avif",
+      "file": "light-domeLeft.b3b6df3d.avif",
       "scale": 3.0,
       "encoding": "srgb-thrice"
     },
     "domeRight": {
-      "file": "light-domeRight.af4fa99b.avif",
+      "file": "light-domeRight.4231d243.avif",
       "scale": 3.0,
       "encoding": "srgb-thrice"
     }
@@ -59,6 +59,7 @@
     "darkGrey": "stipple",
     "midGrey": "stipple",
     "lightGrey": "stipple",
-    "frame": "stipple"
+    "frame": "stipple",
+    "visor": "stipple"
   }
 }

@@ -7,8 +7,10 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import manifest from '../../public/cabin/manifest.json';
 import {
   AMBIENT_COLOURS,
+  CABIN_PARTS,
   DOME_LIGHTS,
   LAYERS,
+  PARTS_AT_REST,
   ambientFor,
   fileAddresses,
   fitOrbit,
@@ -21,11 +23,13 @@ import {
   lightToDraw,
   lightmapColorSpace,
   orbitAnglesAt,
+  partsAfterPress,
   stalledAsFailed,
   surfaceTexture,
   type AmbientColour,
   type Bounds,
   type CabinLight,
+  type CabinPart,
   type DomeLight,
   type DomeLightsOn,
   type Layer,
@@ -35,6 +39,7 @@ import {
   type LightmapTag,
   type Limit,
   type OrbitAngles,
+  type PartsDown,
   type Pressable,
   type PressPoint,
 } from './cabin-rules';
@@ -62,6 +67,7 @@ export type CabinEvents = {
   onContextRestored: () => void;
   onFirstAct: () => void;
   onAmbientPick: (colour: AmbientColour) => void;
+  onParts: (down: PartsDown) => void;
 };
 
 export type CabinView = { zoomed: boolean; tab: HomeSectionId; settings: boolean };
@@ -80,6 +86,7 @@ export type Cabin = {
   setLighting: (lighting: Lighting) => void;
   setDomeLights: (on: DomeLightsOn) => void;
   setAmbientColour: (colour: AmbientColour) => void;
+  pressPart: (part: CabinPart) => void;
   setLanguage: (language: Language) => void;
   dispose: () => void;
   probe?: () => CabinProbe;
@@ -112,6 +119,12 @@ const EYE_BOUNDS: Bounds = {
 
 const SEAT_BACKS = ['SeatBackLeft', 'SeatBackRight'];
 const SEAT_BACK_NEAR = 0.12;
+
+const SIDE_GLASS = ['GlassLeft', 'GlassRight'];
+
+const VISORS: Record<CabinPart, string> = { visorLeft: 'VisorLeft', visorRight: 'VisorRight' };
+const VISOR_FLIP = THREE.MathUtils.degToRad(93);
+const VISOR_SECONDS = 0.45;
 
 const ORBIT_LIFT = 0.21;
 
@@ -443,15 +456,18 @@ function cabinLight(shader: ShaderParts, layers: readonly LayerUniforms[]) {
 const MAP_LINE = '#include <map_fragment>';
 const BEGIN_VERTEX_LINE = '#include <begin_vertex>';
 type ShaderParts = { vertexShader: string; fragmentShader: string; uniforms: Record<string, { value: unknown }> };
+type ProjectedFrom = 'cabin' | 'part';
+const PROJECTED_BY: Record<ProjectedFrom, string> = { cabin: 'modelMatrix', part: 'mat4(1.0)' };
 const PROJECTED_VARYINGS = 'varying vec3 vProjectedPosition;\nvarying vec3 vProjectedNormal;';
 
-function projectedMap(shader: ShaderParts, repeat: number) {
+function projectedMap(shader: ShaderParts, repeat: number, from: ProjectedFrom) {
+  const place = PROJECTED_BY[from];
   shader.uniforms.projectedRepeat = { value: repeat };
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', `#include <common>\n${PROJECTED_VARYINGS}`)
     .replace(
       BEGIN_VERTEX_LINE,
-      `${BEGIN_VERTEX_LINE}\nvProjectedPosition = (modelMatrix * vec4(position, 1.0)).xyz;\nvProjectedNormal = mat3(modelMatrix) * normal;`,
+      `${BEGIN_VERTEX_LINE}\nvProjectedPosition = (${place} * vec4(position, 1.0)).xyz;\nvProjectedNormal = mat3(${place}) * normal;`,
     );
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', `#include <common>\n${PROJECTED_VARYINGS}\nuniform float projectedRepeat;`)
@@ -535,6 +551,8 @@ function cabinScreen(
   return { texture, paint, zones: () => zones };
 }
 
+const cabinPartNamed = (name: string | null) => CABIN_PARTS.find((part) => part === name);
+
 const domeLightNamed = (name: string) => DOME_LIGHTS.find((dome) => dome === name);
 
 function dressCabin(cabin: THREE.Object3D, screenTexture: THREE.Texture) {
@@ -550,7 +568,7 @@ function dressCabin(cabin: THREE.Object3D, screenTexture: THREE.Texture) {
       screen = mesh;
       return;
     }
-    if (mesh.name === 'Glass') return;
+    if (SIDE_GLASS.includes(mesh.name)) return;
     for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
       lit.push(material as THREE.MeshStandardMaterial);
       const dome = domeLightNamed(material.name);
@@ -567,7 +585,42 @@ function dressCabin(cabin: THREE.Object3D, screenTexture: THREE.Texture) {
     if (!part) throw new Error(`The cabin has no mesh named ${name}.`);
     return { part, box: new THREE.Box3().setFromObject(part) };
   });
-  return { lit, screen: screenMesh, domes, seatBacks };
+  return { lit, screen: screenMesh, domes, seatBacks, parts: movingParts(cabin) };
+}
+
+function movingParts(cabin: THREE.Object3D) {
+  const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const meshes = new Map<THREE.Object3D, CabinPart>();
+  const materials = new Set<THREE.Material>();
+  const moving = CABIN_PARTS.map((part) => {
+    const mesh = cabin.getObjectByName(VISORS[part]);
+    if (!(mesh instanceof THREE.Mesh)) throw new Error(`The cabin has no mesh named ${VISORS[part]}.`);
+    meshes.set(mesh, part);
+    materials.add(mesh.material);
+    const stowed = mesh.quaternion.clone();
+    const place = (at: number) => {
+      mesh.quaternion.copy(stowed);
+      mesh.rotateX(VISOR_FLIP * at);
+    };
+    return { part, place, at: 0 };
+  });
+  const advance = (down: PartsDown, seconds: number) => {
+    for (const each of moving) {
+      const goal = down[each.part] ? 1 : 0;
+      if (each.at === goal) continue;
+      const step = stillness.matches ? 1 : seconds / VISOR_SECONDS;
+      each.at += THREE.MathUtils.clamp(goal - each.at, -step, step);
+      each.place(THREE.MathUtils.smoothstep(each.at, 0, 1));
+    }
+  };
+  const covered = (ray: THREE.Raycaster, hit: THREE.Intersection) => {
+    const solid: THREE.Object3D[] = [];
+    cabin.traverseVisible((object) => {
+      if (object !== hit.object && !SIDE_GLASS.includes(object.name)) solid.push(object);
+    });
+    return ray.intersectObjects(solid, false).some(({ distance }) => distance < hit.distance);
+  };
+  return { meshes, materials, advance, covered };
 }
 
 type Fetch = { loaded: Promise<THREE.Texture>; leave: () => void; limited?: Promise<THREE.Texture> };
@@ -742,6 +795,7 @@ function cabinLighting(
 
 function surfaceTiles(
   lit: THREE.MeshStandardMaterial[],
+  moving: ReadonlySet<THREE.Material>,
   shade: (shader: ShaderParts) => void,
   load: LoadTexture,
   life: Life,
@@ -764,13 +818,14 @@ function surfaceTiles(
       .then((map) => {
         if (life.disposed) return;
         for (const material of materials) {
+          const from: ProjectedFrom = moving.has(material) ? 'part' : 'cabin';
           material.map = map;
           material.color.multiplyScalar(colorGain);
           material.onBeforeCompile = (shader) => {
             shade(shader);
-            projectedMap(shader, repeat);
+            projectedMap(shader, repeat, from);
           };
-          material.customProgramCacheKey = () => 'cabin-light-projected';
+          material.customProgramCacheKey = () => `cabin-light-projected-${from}`;
           material.needsUpdate = true;
         }
       })
@@ -897,6 +952,7 @@ function cabinInput(
   view: THREE.Camera,
   screen: THREE.Mesh,
   domes: Map<THREE.Object3D, DomeLight>,
+  parts: ReturnType<typeof movingParts>,
   zones: () => Zone[],
   zoomed: () => boolean,
   orbit: () => OrbitAngles,
@@ -908,6 +964,7 @@ function cabinInput(
     pressSettings: () => void;
     pickColour: (colour: AmbientColour['id']) => void;
     pressDome: (dome: DomeLight) => void;
+    pressPart: (part: CabinPart) => void;
     firstAct: () => void;
   },
   life: Life,
@@ -920,7 +977,13 @@ function cabinInput(
 
   const ray = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
-  const pressable = [screen, ...domes.keys()];
+  const pressable = [screen, ...domes.keys(), ...parts.meshes.keys()];
+  const pressableAt = (hit: THREE.Intersection | undefined): Pressable | null => {
+    if (!hit) return null;
+    const part = parts.meshes.get(hit.object);
+    if (part) return parts.covered(ray, hit) ? null : part;
+    return domes.get(hit.object) ?? 'screen';
+  };
   const pointAt = (event: PointerEvent): { press: PressPoint; zone: Zone | null } => {
     const bounds = canvas.getBoundingClientRect();
     pointer.set(
@@ -929,7 +992,7 @@ function cabinInput(
     );
     ray.setFromCamera(pointer, view);
     const hit = ray.intersectObjects(pressable, false)[0];
-    const on: Pressable | null = !hit ? null : (domes.get(hit.object) ?? 'screen');
+    const on = pressableAt(hit);
     const uv = on === 'screen' ? hit.uv : undefined;
     return {
       press: { x: event.clientX, y: event.clientY, at: performance.now(), on },
@@ -960,8 +1023,14 @@ function cabinInput(
       return;
     }
     act();
-    if (press.on && press.on !== 'screen') {
-      on.pressDome(press.on);
+    const part = cabinPartNamed(press.on);
+    if (part) {
+      on.pressPart(part);
+      return;
+    }
+    const dome = press.on && domeLightNamed(press.on);
+    if (dome) {
+      on.pressDome(dome);
       return;
     }
     if (zone?.kind === 'settings') {
@@ -1121,6 +1190,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
   let tab: HomeSectionId = from.tab ?? 'about';
   let ambient = from.ambient;
   let settingsOpen = false;
+  let partsDown = PARTS_AT_REST;
   let ready = false;
   let zoomAsked = from.tab !== null;
   const show = { light: () => {}, language: () => {}, tab: () => {}, ambient: () => {}, view: () => {} };
@@ -1132,6 +1202,10 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
       settingsOpen = false;
       show.view();
     }
+  };
+  const pressPart = (part: CabinPart) => {
+    partsDown = partsAfterPress(partsDown, part);
+    if (ready) events.onParts(partsDown);
   };
   let probe: (() => CabinProbe) | undefined;
 
@@ -1289,7 +1363,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
         if (ready) events.onLit(which);
       });
       cabinScene.add(cabin);
-      surfaceTiles(dressed.lit, lights.shade, textures.load, life);
+      surfaceTiles(dressed.lit, dressed.parts.materials, lights.shade, textures.load, life);
       lights.light(firstDrawing);
       show.light = () => {
         const asked = light;
@@ -1334,6 +1408,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
         seat.view,
         dressed.screen,
         dressed.domes,
+        dressed.parts,
         screen.zones,
         seat.zoomed,
         () => ({ azimuth: seat.controls.getAzimuthalAngle(), polar: seat.controls.getPolarAngle() }),
@@ -1358,6 +1433,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
           },
           pickColour: (id) => events.onAmbientPick(ambientFor(id)),
           pressDome: (dome) => ask({ ...light, [dome]: !drawing.light[dome] }),
+          pressPart,
           firstAct: events.onFirstAct,
         },
         life,
@@ -1372,6 +1448,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
           const elapsed = Math.min(0.05, (now - last) / 1000);
           last = now;
           street.advance(speedAt(now) * elapsed);
+          dressed.parts.advance(partsDown, elapsed);
           seat.place(now);
           const eye = seat.view.position;
           for (const { part, box } of dressed.seatBacks) part.visible = !isNear(box, eye, SEAT_BACK_NEAR);
@@ -1386,6 +1463,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
           passed: () => {
             ready = true;
             events.onReady(drawing.light);
+            events.onParts(partsDown);
             if (zoomAsked) show.tab();
           },
         },
@@ -1424,6 +1502,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
       ambient = next;
       show.ambient();
     },
+    pressPart,
     setLanguage: (next) => {
       language = next;
       show.language();

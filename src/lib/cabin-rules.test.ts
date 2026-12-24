@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import manifest from '../../public/cabin/manifest.json';
 import {
   AMBIENT_COLOURS,
+  CABIN_PARTS,
   LAYERS,
+  PARTS_AT_REST,
   ambientFor,
   domeLightsAfterPress,
   domeLightsReport,
@@ -19,6 +21,7 @@ import {
   lightmapColorSpace,
   lightToDraw,
   orbitAnglesAt,
+  partsAfterPress,
   showsHint,
   stalledAsFailed,
   surfaceTexture,
@@ -51,6 +54,22 @@ describe('isTap', () => {
 
   it('rejects a press that starts on one dome lens and ends on the other', () => {
     expect(isTap({ start: { ...press.start, on: 'domeLeft' }, end: { ...press.end, on: 'domeRight' } })).toBe(false);
+  });
+
+  it('counts a quick, still press on either sun visor as a tap', () => {
+    for (const on of CABIN_PARTS) {
+      expect(isTap({ start: { ...press.start, on }, end: { ...press.end, on } })).toBe(true);
+    }
+  });
+
+  it('rejects a drag that starts and ends on a sun visor', () => {
+    expect(isTap({ start: { ...press.start, on: 'visorLeft' }, end: { ...press.end, on: 'visorLeft', x: 120 } })).toBe(false);
+  });
+
+  it('rejects a press that starts on one sun visor and ends on the other, or on a dome lens', () => {
+    for (const on of ['visorRight', 'domeLeft'] as const) {
+      expect(isTap({ start: { ...press.start, on: 'visorLeft' }, end: { ...press.end, on } })).toBe(false);
+    }
   });
 
   it('rejects a drag that ends on the Cabin Screen but started off it', () => {
@@ -100,6 +119,30 @@ describe('isTap', () => {
 
   it('rejects a press held longer than 400 ms', () => {
     expect(isTap(ending({ at: 1401 }))).toBe(false);
+  });
+});
+
+describe('PARTS_AT_REST', () => {
+  it('starts a visit with both sun visors stowed', () => {
+    expect(PARTS_AT_REST).toEqual({ visorLeft: false, visorRight: false });
+  });
+});
+
+describe('partsAfterPress', () => {
+  it('flips a stowed sun visor down and leaves the other as it is', () => {
+    expect(partsAfterPress({ visorLeft: false, visorRight: false }, 'visorLeft')).toEqual({ visorLeft: true, visorRight: false });
+    expect(partsAfterPress({ visorLeft: true, visorRight: false }, 'visorRight')).toEqual({ visorLeft: true, visorRight: true });
+  });
+
+  it('stows a sun visor that is down, or on its way down, and leaves the other as it is', () => {
+    expect(partsAfterPress({ visorLeft: true, visorRight: true }, 'visorLeft')).toEqual({ visorLeft: false, visorRight: true });
+    expect(partsAfterPress({ visorLeft: false, visorRight: true }, 'visorRight')).toEqual({ visorLeft: false, visorRight: false });
+  });
+
+  it('leaves the state it was given unchanged', () => {
+    const before = { visorLeft: false, visorRight: true };
+    partsAfterPress(before, 'visorLeft');
+    expect(before).toEqual({ visorLeft: false, visorRight: true });
   });
 });
 

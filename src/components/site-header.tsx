@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
 import { AmbientLightPicker } from '@/components/ambient-light-picker';
+import { CabinPartsPopover } from '@/components/cabin-parts-popover';
 import { DomeLightsToggle } from '@/components/dome-lights-toggle';
 import { HomeNav } from '@/components/home-nav';
 import { LanguageToggle } from '@/components/language';
@@ -25,6 +26,7 @@ export function SiteHeader() {
         <ThemeToggle />
         <DomeLightsToggle />
         <AmbientLightPicker />
+        <CabinPartsPopover />
       </nav>
     </header>
   );

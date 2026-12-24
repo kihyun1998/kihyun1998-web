@@ -1,7 +1,7 @@
 export const TAP_MAX_MOVE_PX = 5;
 export const TAP_MAX_HOLD_MS = 400;
 
-export type Pressable = 'screen' | DomeLight;
+export type Pressable = 'screen' | DomeLight | CabinPart;
 
 export type PressPoint = { x: number; y: number; at: number; on: Pressable | null };
 
@@ -199,6 +199,18 @@ export function domeLightsAfterPress(report: DomeLightsReport): DomeLightsOn {
 export function layersFor(light: CabinLight): Layer[] {
   const layers: Layer[] = DOME_LIGHTS.filter((dome) => light[dome]);
   return light.lighting === 'night' ? ['ambient', ...layers] : layers;
+}
+
+export const CABIN_PARTS = ['visorLeft', 'visorRight'] as const;
+
+export type CabinPart = (typeof CABIN_PARTS)[number];
+
+export type PartsDown = Record<CabinPart, boolean>;
+
+export const PARTS_AT_REST: PartsDown = { visorLeft: false, visorRight: false };
+
+export function partsAfterPress(down: PartsDown, part: CabinPart): PartsDown {
+  return { ...down, [part]: !down[part] };
 }
 
 export type LightDrawing<T> = { light: CabinLight; own: T; layers: Partial<Record<Layer, T>> };

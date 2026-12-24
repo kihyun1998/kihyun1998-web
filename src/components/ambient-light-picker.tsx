@@ -1,10 +1,9 @@
 'use client';
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { Palette } from 'lucide-react';
-import { THEME_TOGGLE_SELECTOR } from '@/components/theme-toggle';
+import { usePopover } from '@/components/use-popover';
 import { ambientColour, ambientPickable, pickAmbientColour } from '@/lib/ambient-light';
-import { handFocus } from '@/lib/cabin-focus';
 import { AMBIENT_COLOURS, type AmbientColour } from '@/lib/cabin-rules';
 
 const notOnServer = () => false;
@@ -20,35 +19,15 @@ export function AmbientLightPicker() {
 
 function Picker() {
   const current = useSyncExternalStore(ambientColour.subscribe, ambientColour.get, ambientColour.get);
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLSpanElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
+  const { open, setOpen, box, button, id, closeOnEscape } = usePopover();
   const radios = useRef(new Map<AmbientColour['id'], HTMLButtonElement>());
-  const popover = useId();
-
-  useLayoutEffect(() => {
-    const node = box.current!;
-    return () =>
-      handFocus(node, document.activeElement, document.querySelector<HTMLElement>(THEME_TOGGLE_SELECTOR));
-  }, []);
 
   useEffect(() => {
-    if (!open) return;
-    radios.current.get(ambientColour.get().id)?.focus();
-    const outside = (event: PointerEvent) => {
-      if (!box.current?.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener('pointerdown', outside);
-    return () => document.removeEventListener('pointerdown', outside);
+    if (open) radios.current.get(ambientColour.get().id)?.focus();
   }, [open]);
 
   const keyDown = (event: KeyboardEvent) => {
-    if (event.key === 'Escape' && open) {
-      event.stopPropagation();
-      setOpen(false);
-      button.current?.focus();
-      return;
-    }
+    closeOnEscape(event);
     const step = NEXT_KEYS[event.key];
     if (!open || step === undefined || !(event.target instanceof HTMLElement) || event.target.getAttribute('role') !== 'radio') return;
     event.preventDefault();
@@ -73,7 +52,7 @@ function Picker() {
         onClick={() => setOpen(!open)}
         aria-label={`Ambient light colour: ${current.name}`}
         aria-expanded={open}
-        aria-controls={popover}
+        aria-controls={id}
         className={`inline-flex items-center gap-1 transition-colors hover:text-foreground ${open ? 'text-foreground' : 'text-muted-foreground'}`}
       >
         <Palette className="size-4" aria-hidden />
@@ -81,7 +60,7 @@ function Picker() {
       </button>
       {open && (
         <span
-          id={popover}
+          id={id}
           className="absolute top-full right-0 z-50 mt-3 flex flex-col gap-2.5 rounded-xl bg-black/75 p-3 text-white shadow-lg backdrop-blur"
         >
           <span className="text-[11px] font-semibold tracking-wide text-white/70 uppercase" aria-hidden>
