@@ -9,6 +9,8 @@ import { CABIN_PARTS, type CabinPart, type PartsDown } from '@/lib/cabin-rules';
 const noneOnServer = () => null;
 
 const LABELS: Record<CabinPart, { name: string; rest: string }> = {
+  windowLeft: { name: 'Left window', rest: 'Up' },
+  windowRight: { name: 'Right window', rest: 'Up' },
   visorLeft: { name: 'Left sun visor', rest: 'Stowed' },
   visorRight: { name: 'Right sun visor', rest: 'Stowed' },
 };

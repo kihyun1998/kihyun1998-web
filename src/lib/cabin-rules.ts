@@ -201,13 +201,26 @@ export function layersFor(light: CabinLight): Layer[] {
   return light.lighting === 'night' ? ['ambient', ...layers] : layers;
 }
 
-export const CABIN_PARTS = ['visorLeft', 'visorRight'] as const;
+export const CABIN_WINDOWS = ['windowLeft', 'windowRight'] as const;
+
+export type CabinWindow = (typeof CABIN_WINDOWS)[number];
+
+export const SUN_VISORS = ['visorLeft', 'visorRight'] as const;
+
+export type SunVisor = (typeof SUN_VISORS)[number];
+
+export const CABIN_PARTS = [...CABIN_WINDOWS, ...SUN_VISORS] as const;
 
 export type CabinPart = (typeof CABIN_PARTS)[number];
 
 export type PartsDown = Record<CabinPart, boolean>;
 
-export const PARTS_AT_REST: PartsDown = { visorLeft: false, visorRight: false };
+export const PARTS_AT_REST: PartsDown = {
+  windowLeft: false,
+  windowRight: false,
+  visorLeft: false,
+  visorRight: false,
+};
 
 export function partsAfterPress(down: PartsDown, part: CabinPart): PartsDown {
   return { ...down, [part]: !down[part] };

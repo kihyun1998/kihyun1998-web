@@ -56,19 +56,24 @@ describe('isTap', () => {
     expect(isTap({ start: { ...press.start, on: 'domeLeft' }, end: { ...press.end, on: 'domeRight' } })).toBe(false);
   });
 
-  it('counts a quick, still press on either sun visor as a tap', () => {
+  it('counts a quick, still press on either side window or sun visor as a tap', () => {
     for (const on of CABIN_PARTS) {
       expect(isTap({ start: { ...press.start, on }, end: { ...press.end, on } })).toBe(true);
     }
   });
 
-  it('rejects a drag that starts and ends on a sun visor', () => {
-    expect(isTap({ start: { ...press.start, on: 'visorLeft' }, end: { ...press.end, on: 'visorLeft', x: 120 } })).toBe(false);
+  it('rejects a drag that starts and ends on the same side window or sun visor', () => {
+    for (const on of CABIN_PARTS) {
+      expect(isTap({ start: { ...press.start, on }, end: { ...press.end, on, x: 120 } })).toBe(false);
+    }
   });
 
-  it('rejects a press that starts on one sun visor and ends on the other, or on a dome lens', () => {
-    for (const on of ['visorRight', 'domeLeft'] as const) {
-      expect(isTap({ start: { ...press.start, on: 'visorLeft' }, end: { ...press.end, on } })).toBe(false);
+  it('rejects a press that starts on a side window or a sun visor and ends on anything else', () => {
+    for (const from of CABIN_PARTS) {
+      for (const on of [...CABIN_PARTS, 'domeLeft', 'screen', null] as const) {
+        if (on === from) continue;
+        expect(isTap({ start: { ...press.start, on: from }, end: { ...press.end, on } })).toBe(false);
+      }
     }
   });
 
@@ -123,26 +128,31 @@ describe('isTap', () => {
 });
 
 describe('PARTS_AT_REST', () => {
-  it('starts a visit with both sun visors stowed', () => {
-    expect(PARTS_AT_REST).toEqual({ visorLeft: false, visorRight: false });
+  it('starts a visit with both side windows up and both sun visors stowed', () => {
+    expect(PARTS_AT_REST).toEqual({ windowLeft: false, windowRight: false, visorLeft: false, visorRight: false });
   });
 });
 
 describe('partsAfterPress', () => {
-  it('flips a stowed sun visor down and leaves the other as it is', () => {
-    expect(partsAfterPress({ visorLeft: false, visorRight: false }, 'visorLeft')).toEqual({ visorLeft: true, visorRight: false });
-    expect(partsAfterPress({ visorLeft: true, visorRight: false }, 'visorRight')).toEqual({ visorLeft: true, visorRight: true });
+  const rest = { windowLeft: false, windowRight: false, visorLeft: false, visorRight: false };
+  const allDown = { windowLeft: true, windowRight: true, visorLeft: true, visorRight: true };
+
+  it('puts down a side window or sun visor that is at rest and leaves every other part as it is', () => {
+    for (const part of CABIN_PARTS) {
+      expect(partsAfterPress(PARTS_AT_REST, part)).toEqual({ ...rest, [part]: true });
+    }
   });
 
-  it('stows a sun visor that is down, or on its way down, and leaves the other as it is', () => {
-    expect(partsAfterPress({ visorLeft: true, visorRight: true }, 'visorLeft')).toEqual({ visorLeft: false, visorRight: true });
-    expect(partsAfterPress({ visorLeft: false, visorRight: true }, 'visorRight')).toEqual({ visorLeft: false, visorRight: false });
+  it('takes back a side window or sun visor that is down, or on its way down, and leaves every other part as it is', () => {
+    for (const part of CABIN_PARTS) {
+      expect(partsAfterPress(allDown, part)).toEqual({ ...allDown, [part]: false });
+    }
   });
 
   it('leaves the state it was given unchanged', () => {
-    const before = { visorLeft: false, visorRight: true };
+    const before = { ...rest, visorRight: true };
     partsAfterPress(before, 'visorLeft');
-    expect(before).toEqual({ visorLeft: false, visorRight: true });
+    expect(before).toEqual({ ...rest, visorRight: true });
   });
 });
 

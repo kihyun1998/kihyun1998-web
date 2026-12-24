@@ -8,9 +8,11 @@ import manifest from '../../public/cabin/manifest.json';
 import {
   AMBIENT_COLOURS,
   CABIN_PARTS,
+  CABIN_WINDOWS,
   DOME_LIGHTS,
   LAYERS,
   PARTS_AT_REST,
+  SUN_VISORS,
   ambientFor,
   fileAddresses,
   fitOrbit,
@@ -30,10 +32,12 @@ import {
   type Bounds,
   type CabinLight,
   type CabinPart,
+  type CabinWindow,
   type DomeLight,
   type DomeLightsOn,
   type Layer,
   type LightDrawing,
+  type SunVisor,
   type SurfaceTextureEntry,
   type Lighting,
   type LightmapTag,
@@ -120,9 +124,17 @@ const EYE_BOUNDS: Bounds = {
 const SEAT_BACKS = ['SeatBackLeft', 'SeatBackRight'];
 const SEAT_BACK_NEAR = 0.12;
 
-const SIDE_GLASS = ['GlassLeft', 'GlassRight'];
+const WINDOWS: Record<CabinWindow, { glass: string; side: -1 | 1 }> = {
+  windowLeft: { glass: 'GlassLeft', side: -1 },
+  windowRight: { glass: 'GlassRight', side: 1 },
+};
+const SIDE_GLASS = CABIN_WINDOWS.map((part) => WINDOWS[part].glass);
+const WINDOW_DROP = 0.2;
+const WINDOW_LEAN = 0.235;
+const WINDOW_SECONDS = 1.5;
+const WINDOW_PRESS = { width: 0.036, height: 0.044, between: 0.001, under: 0.002, ahead: 0.004 };
 
-const VISORS: Record<CabinPart, string> = { visorLeft: 'VisorLeft', visorRight: 'VisorRight' };
+const VISORS: Record<SunVisor, string> = { visorLeft: 'VisorLeft', visorRight: 'VisorRight' };
 const VISOR_FLIP = THREE.MathUtils.degToRad(93);
 const VISOR_SECONDS = 0.45;
 
@@ -585,16 +597,45 @@ function dressCabin(cabin: THREE.Object3D, screenTexture: THREE.Texture) {
     if (!part) throw new Error(`The cabin has no mesh named ${name}.`);
     return { part, box: new THREE.Box3().setFromObject(part) };
   });
-  return { lit, screen: screenMesh, domes, seatBacks, parts: movingParts(cabin) };
+  return { lit, screen: screenMesh, domes, seatBacks, parts: movingParts(cabin, screenMesh) };
 }
 
-function movingParts(cabin: THREE.Object3D) {
+type Moving = { part: CabinPart; seconds: number; place: (at: number) => void; at: number };
+
+function movingParts(cabin: THREE.Object3D, screen: THREE.Mesh) {
   const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
   const meshes = new Map<THREE.Object3D, CabinPart>();
   const materials = new Set<THREE.Material>();
-  const moving = CABIN_PARTS.map((part) => {
-    const mesh = cabin.getObjectByName(VISORS[part]);
-    if (!(mesh instanceof THREE.Mesh)) throw new Error(`The cabin has no mesh named ${VISORS[part]}.`);
+  const meshNamed = (name: string) => {
+    const mesh = cabin.getObjectByName(name);
+    if (!(mesh instanceof THREE.Mesh)) throw new Error(`The cabin has no mesh named ${name}.`);
+    return mesh;
+  };
+  const pressArea = (mesh: THREE.Mesh, part: CabinPart) => {
+    mesh.visible = false;
+    cabin.add(mesh);
+    meshes.set(mesh, part);
+  };
+  const screenBox = new THREE.Box3().setFromObject(screen);
+  const windows = CABIN_WINDOWS.map((part): Moving => {
+    const { glass, side } = WINDOWS[part];
+    const pane = meshNamed(glass);
+    pressArea(pane.clone(), part);
+    const button = new THREE.Mesh(new THREE.PlaneGeometry(WINDOW_PRESS.width, WINDOW_PRESS.height));
+    screenBox.getCenter(button.position);
+    button.position.x += (side * (WINDOW_PRESS.width + WINDOW_PRESS.between)) / 2;
+    button.position.y = screenBox.min.y - WINDOW_PRESS.under - WINDOW_PRESS.height / 2;
+    button.position.z += WINDOW_PRESS.ahead;
+    pressArea(button, part);
+    const up = pane.position.clone();
+    const place = (at: number) => {
+      const drop = WINDOW_DROP * at;
+      pane.position.set(up.x + side * WINDOW_LEAN * drop, up.y - drop, up.z);
+    };
+    return { part, seconds: WINDOW_SECONDS, place, at: 0 };
+  });
+  const visors = SUN_VISORS.map((part): Moving => {
+    const mesh = meshNamed(VISORS[part]);
     meshes.set(mesh, part);
     materials.add(mesh.material);
     const stowed = mesh.quaternion.clone();
@@ -602,13 +643,14 @@ function movingParts(cabin: THREE.Object3D) {
       mesh.quaternion.copy(stowed);
       mesh.rotateX(VISOR_FLIP * at);
     };
-    return { part, place, at: 0 };
+    return { part, seconds: VISOR_SECONDS, place, at: 0 };
   });
+  const moving = [...windows, ...visors];
   const advance = (down: PartsDown, seconds: number) => {
     for (const each of moving) {
       const goal = down[each.part] ? 1 : 0;
       if (each.at === goal) continue;
-      const step = stillness.matches ? 1 : seconds / VISOR_SECONDS;
+      const step = stillness.matches ? 1 : seconds / each.seconds;
       each.at += THREE.MathUtils.clamp(goal - each.at, -step, step);
       each.place(THREE.MathUtils.smoothstep(each.at, 0, 1));
     }
