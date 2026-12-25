@@ -17,24 +17,23 @@ import {
   liftCover,
   probeAvif,
 } from '@/lib/cabin-cover';
-import { ambientColour, ambientPickable, loadAmbientColour, pickAmbientColour } from '@/lib/ambient-light';
+import { ambientColour, loadAmbientColour, pickAmbientColour } from '@/lib/ambient-light';
 import { focusHandoff, focusKeeper } from '@/lib/cabin-focus';
+import { cabinLight, switchDomeLightsThrough } from '@/lib/cabin-light';
 import { cabinParts, pressPartsThrough } from '@/lib/cabin-parts';
 import {
   ACTED_KEY,
   HINT_IDLE_MS,
-  domeLightsReport,
   homeFor,
   showsHint,
-  type CabinLight,
   type Home,
   type Lighting,
   type StoredHome,
 } from '@/lib/cabin-rules';
 import type { Cabin as CabinScene } from '@/lib/cabin-scene';
 import { createClientStore } from '@/lib/client-store';
-import { domeLights as domeLightsStore, switchDomeLightsThrough } from '@/lib/dome-lights';
 import { HOME_SECTION_EVENT, sectionFromHash, shownSection } from '@/lib/home';
+import { readStored, writeStored } from '@/lib/stored';
 import { isDarkNow, setDark, switchThemeThrough, themeStore } from '@/lib/theme';
 import { focusSectionLink } from '@/components/home-nav';
 import { useLanguage } from '@/components/language';
@@ -46,20 +45,10 @@ const lightingNow = (): Lighting => (isDarkNow() ? 'night' : 'day');
 const homeStore = createClientStore();
 
 const written = new Map<string, string | null>();
-const read = (key: string) => {
-  if (written.has(key)) return written.get(key) ?? null;
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-};
+const read = (key: string) => (written.has(key) ? (written.get(key) ?? null) : readStored(key));
 const write = (key: string, value: string | null) => {
   written.set(key, value);
-  try {
-    if (value === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, value);
-  } catch {}
+  writeStored(key, value);
   homeStore.notify();
 };
 
@@ -262,10 +251,6 @@ function CabinStage({ handoff }: { handoff: Handoff }) {
     pressPartsThrough((part) => scene.current?.pressPart(part));
     loadAmbientColour();
     const stopAmbient = ambientColour.subscribe(() => scene.current?.setAmbientColour(ambientColour.get()));
-    const showLit = (light: CabinLight) => {
-      domeLightsStore.set(domeLightsReport(light));
-      ambientPickable.set(light.lighting === 'night');
-    };
     import('@/lib/cabin-scene')
       .then(({ mountCabin }) => {
         if (left || !stage.current) return;
@@ -274,7 +259,7 @@ function CabinStage({ handoff }: { handoff: Handoff }) {
           {
             onReady: (light) => {
               liftCover(document.documentElement);
-              showLit(light);
+              cabinLight.set(light);
               setReady(true);
             },
             onView: (view) => {
@@ -295,7 +280,7 @@ function CabinStage({ handoff }: { handoff: Handoff }) {
             },
             onNavigate: (href) => router.push(href),
             onLit: (light) => {
-              showLit(light);
+              cabinLight.set(light);
               if (light.lighting !== lightingNow()) setDark(light.lighting === 'night');
             },
             onContextLost: () => setLost(true),
@@ -360,8 +345,7 @@ function CabinStage({ handoff }: { handoff: Handoff }) {
     return () => {
       root.removeAttribute(HOME_ATTRIBUTE);
       switchThemeThrough(null);
-      domeLightsStore.set(null);
-      ambientPickable.set(false);
+      cabinLight.set(null);
       cabinParts.set(null);
     };
   }, [ready]);

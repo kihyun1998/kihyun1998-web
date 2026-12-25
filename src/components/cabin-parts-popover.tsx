@@ -2,9 +2,9 @@
 
 import { useSyncExternalStore } from 'react';
 import { Settings2 } from 'lucide-react';
-import { usePopover } from '@/components/use-popover';
+import { HeaderPopover } from '@/components/header-popover';
 import { cabinParts, pressPart } from '@/lib/cabin-parts';
-import { CABIN_PARTS, type CabinPart, type PartsDown } from '@/lib/cabin-rules';
+import { CABIN_PARTS, type CabinPart } from '@/lib/cabin-rules';
 
 const noneOnServer = () => null;
 
@@ -19,42 +19,16 @@ export function CabinPartsPopover() {
   const down = useSyncExternalStore(cabinParts.subscribe, cabinParts.get, noneOnServer);
 
   if (down === null) return null;
-  return <Popover down={down} />;
-}
-
-function Popover({ down }: { down: PartsDown }) {
-  const { open, box, button, id, press, closeOnEscape, closeOnLeave } = usePopover();
-
   return (
-    <span
-      ref={box}
-      className="inline-flex"
-      onKeyDown={closeOnEscape}
-      onBlur={closeOnLeave}
+    <HeaderPopover
+      label="Windows and sun visors"
+      icon={<Settings2 className="size-4" aria-hidden />}
+      panelClass="w-56 gap-1 p-2"
     >
-      <button
-        ref={button}
-        type="button"
-        onClick={press}
-        aria-label="Windows and sun visors"
-        aria-expanded={open}
-        aria-controls={id}
-        className={`transition-colors hover:text-foreground ${open ? 'text-foreground' : 'text-muted-foreground'}`}
-      >
-        <Settings2 className="size-4" aria-hidden />
-      </button>
-      {open && (
-        <span
-          id={id}
-          tabIndex={-1}
-          className="absolute top-full right-7 z-50 -mt-7 flex w-56 flex-col gap-1 rounded-xl bg-black/75 p-2 text-white shadow-lg outline-none backdrop-blur"
-        >
-          {CABIN_PARTS.map((part) => (
-            <PartSwitch key={part} part={part} down={down[part]} />
-          ))}
-        </span>
-      )}
-    </span>
+      {CABIN_PARTS.map((part) => (
+        <PartSwitch key={part} part={part} down={down[part]} />
+      ))}
+    </HeaderPopover>
   );
 }
 

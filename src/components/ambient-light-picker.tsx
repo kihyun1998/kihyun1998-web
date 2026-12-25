@@ -2,16 +2,19 @@
 
 import { useEffect, useRef, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { Palette } from 'lucide-react';
-import { usePopover } from '@/components/use-popover';
-import { ambientColour, ambientPickable, pickAmbientColour } from '@/lib/ambient-light';
+import { HeaderPopover } from '@/components/header-popover';
+import { ambientColour, pickAmbientColour } from '@/lib/ambient-light';
+import { cabinLight } from '@/lib/cabin-light';
 import { AMBIENT_COLOURS, type AmbientColour } from '@/lib/cabin-rules';
+
+const pickableNow = () => cabinLight.get()?.lighting === 'night';
 
 const notOnServer = () => false;
 
 const NEXT_KEYS: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
 
 export function AmbientLightPicker() {
-  const pickable = useSyncExternalStore(ambientPickable.subscribe, ambientPickable.get, notOnServer);
+  const pickable = useSyncExternalStore(cabinLight.subscribe, pickableNow, notOnServer);
 
   if (!pickable) return null;
   return <Picker />;
@@ -19,17 +22,39 @@ export function AmbientLightPicker() {
 
 function Picker() {
   const current = useSyncExternalStore(ambientColour.subscribe, ambientColour.get, ambientColour.get);
-  const { open, box, button, id, press, closeOnEscape, closeOnLeave } = usePopover();
+
+  return (
+    <HeaderPopover
+      label={`Ambient light colour: ${current.name}`}
+      icon={
+        <>
+          <Palette className="size-4" aria-hidden />
+          <span className="size-1.5 rounded-full" style={{ background: current.hex }} aria-hidden />
+        </>
+      }
+      panelClass="gap-2.5 p-3"
+    >
+      <span className="text-[11px] font-semibold tracking-wide text-white/70 uppercase" aria-hidden>
+        Ambient light
+      </span>
+      <Colours current={current} />
+      <span className="text-[13px] font-semibold" aria-hidden>
+        {current.name}
+      </span>
+    </HeaderPopover>
+  );
+}
+
+function Colours({ current }: { current: AmbientColour }) {
   const radios = useRef(new Map<AmbientColour['id'], HTMLButtonElement>());
 
   useEffect(() => {
-    if (open) radios.current.get(ambientColour.get().id)?.focus();
-  }, [open]);
+    radios.current.get(ambientColour.get().id)?.focus();
+  }, []);
 
-  const keyDown = (event: KeyboardEvent) => {
-    closeOnEscape(event);
+  const pickNext = (event: KeyboardEvent) => {
     const step = NEXT_KEYS[event.key];
-    if (!open || step === undefined || !(event.target instanceof HTMLElement) || event.target.getAttribute('role') !== 'radio') return;
+    if (step === undefined) return;
     event.preventDefault();
     const at = AMBIENT_COLOURS.findIndex(({ id }) => id === current.id);
     const next = AMBIENT_COLOURS[(at + step + AMBIENT_COLOURS.length) % AMBIENT_COLOURS.length];
@@ -38,61 +63,28 @@ function Picker() {
   };
 
   return (
-    <span
-      ref={box}
-      className="inline-flex"
-      onKeyDown={keyDown}
-      onBlur={closeOnLeave}
-    >
-      <button
-        ref={button}
-        type="button"
-        onClick={press}
-        aria-label={`Ambient light colour: ${current.name}`}
-        aria-expanded={open}
-        aria-controls={id}
-        className={`inline-flex items-center gap-1 transition-colors hover:text-foreground ${open ? 'text-foreground' : 'text-muted-foreground'}`}
-      >
-        <Palette className="size-4" aria-hidden />
-        <span className="size-1.5 rounded-full" style={{ background: current.hex }} aria-hidden />
-      </button>
-      {open && (
-        <span
-          id={id}
-          tabIndex={-1}
-          className="absolute top-full right-7 z-50 -mt-7 flex flex-col gap-2.5 rounded-xl bg-black/75 p-3 text-white shadow-lg outline-none backdrop-blur"
-        >
-          <span className="text-[11px] font-semibold tracking-wide text-white/70 uppercase" aria-hidden>
-            Ambient light
-          </span>
-          <span role="radiogroup" aria-label="Ambient light colour" className="flex gap-2">
-            {AMBIENT_COLOURS.map((colour) => {
-              const checked = colour.id === current.id;
-              return (
-                <button
-                  key={colour.id}
-                  ref={(node) => {
-                    if (node) radios.current.set(colour.id, node);
-                    else radios.current.delete(colour.id);
-                  }}
-                  type="button"
-                  role="radio"
-                  aria-checked={checked}
-                  aria-label={colour.name}
-                  title={colour.name}
-                  tabIndex={checked ? 0 : -1}
-                  onClick={() => pickAmbientColour(colour)}
-                  style={{ background: colour.hex }}
-                  className={`size-6 rounded-full transition-transform hover:scale-110 ${checked ? 'ring-2 ring-white ring-offset-2 ring-offset-black' : ''}`}
-                />
-              );
-            })}
-          </span>
-          <span className="text-[13px] font-semibold" aria-hidden>
-            {current.name}
-          </span>
-        </span>
-      )}
+    <span role="radiogroup" aria-label="Ambient light colour" className="flex gap-2" onKeyDown={pickNext}>
+      {AMBIENT_COLOURS.map((colour) => {
+        const checked = colour.id === current.id;
+        return (
+          <button
+            key={colour.id}
+            ref={(node) => {
+              if (node) radios.current.set(colour.id, node);
+              else radios.current.delete(colour.id);
+            }}
+            type="button"
+            role="radio"
+            aria-checked={checked}
+            aria-label={colour.name}
+            title={colour.name}
+            tabIndex={checked ? 0 : -1}
+            onClick={() => pickAmbientColour(colour)}
+            style={{ background: colour.hex }}
+            className={`size-6 rounded-full transition-transform hover:scale-110 ${checked ? 'ring-2 ring-white ring-offset-2 ring-offset-black' : ''}`}
+          />
+        );
+      })}
     </span>
   );
 }

@@ -4,13 +4,18 @@ import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { Lamp, LampCeiling } from 'lucide-react';
 import { THEME_TOGGLE_SELECTOR } from '@/components/theme-toggle';
 import { handFocus } from '@/lib/cabin-focus';
-import { domeLightsAfterPress, type DomeLightsReport } from '@/lib/cabin-rules';
-import { domeLights, switchDomeLights } from '@/lib/dome-lights';
+import { cabinLight, switchDomeLights } from '@/lib/cabin-light';
+import { domeLightsAfterPress, domeLightsReport, type DomeLightsReport } from '@/lib/cabin-rules';
+
+const reportNow = () => {
+  const light = cabinLight.get();
+  return light && domeLightsReport(light);
+};
 
 const noneOnServer = () => null;
 
 export function DomeLightsToggle() {
-  const report = useSyncExternalStore(domeLights.subscribe, domeLights.get, noneOnServer);
+  const report = useSyncExternalStore(cabinLight.subscribe, reportNow, noneOnServer);
 
   if (report === null) return null;
   return <DomeLightsButton report={report} />;

@@ -9,16 +9,14 @@ import {
 } from 'react';
 import { createClientStore } from '@/lib/client-store';
 import type { Language } from '@/lib/i18n';
+import { readStored, writeStored } from '@/lib/stored';
 
 const STORAGE_KEY = 'lang';
 
 const languageStore = createClientStore();
 
 const storedLanguage = (): Language => {
-  let stored: string | null = null;
-  try {
-    stored = localStorage.getItem(STORAGE_KEY);
-  } catch {}
+  const stored = readStored(STORAGE_KEY);
   return stored === 'ko' || stored === 'en' ? stored : 'en';
 };
 
@@ -39,9 +37,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   );
 
   const toggle = useCallback(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, storedLanguage() === 'en' ? 'ko' : 'en');
-    } catch {}
+    writeStored(STORAGE_KEY, storedLanguage() === 'en' ? 'ko' : 'en');
     languageStore.notify();
   }, []);
 
