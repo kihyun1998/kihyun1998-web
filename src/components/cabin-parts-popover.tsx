@@ -23,24 +23,19 @@ export function CabinPartsPopover() {
 }
 
 function Popover({ down }: { down: PartsDown }) {
-  const { open, setOpen, box, button, id, closeOnEscape } = usePopover();
+  const { open, box, button, id, press, closeOnEscape, closeOnLeave } = usePopover();
 
   return (
     <span
       ref={box}
       className="inline-flex"
       onKeyDown={closeOnEscape}
-      onBlur={(event) => {
-        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
-      }}
+      onBlur={closeOnLeave}
     >
       <button
         ref={button}
         type="button"
-        onClick={(event) => {
-          event.currentTarget.focus();
-          setOpen(!open);
-        }}
+        onClick={press}
         aria-label="Windows and sun visors"
         aria-expanded={open}
         aria-controls={id}
