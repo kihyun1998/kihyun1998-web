@@ -5,6 +5,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { DRACOLoader, DRACO_GLTF_CONFIG } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import manifest from '../../public/cabin/manifest.json';
+import shared from '../../tools/cabin/shared.json';
 import {
   CABIN_WINDOWS,
   DOME_LIGHTS,
@@ -135,7 +136,7 @@ const WINDOW_SECONDS = 1.5;
 const WINDOW_PRESS = { width: 0.036, height: 0.044, between: 0.001, under: 0.002, ahead: 0.004 };
 
 const VISORS: Record<SunVisor, string> = { visorLeft: 'VisorLeft', visorRight: 'VisorRight' };
-const VISOR_FLIP = THREE.MathUtils.degToRad(93);
+const VISOR_FLIP = THREE.MathUtils.degToRad(shared.visorFlipDegrees);
 const VISOR_SECONDS = 0.45;
 
 const ORBIT_LIFT = 0.21;

@@ -1,5 +1,5 @@
 # Blender axes: x right, y forward, z up. glTF export maps (x, y, z) -> three.js (x, z, -y).
-import bpy, bmesh, math, mathutils, time, os, sys
+import bpy, bmesh, json, math, mathutils, time, os, sys
 import numpy as np
 from mathutils import Vector, Matrix
 from mathutils.bvhtree import BVHTree
@@ -43,6 +43,12 @@ M = {
 
 static = []
 glass = []
+def sharpen(o):
+    bm = bmesh.new(); bm.from_mesh(o.data)
+    for e in bm.edges: e.smooth = not (e.is_manifold and e.calc_face_angle(0) > math.radians(40))
+    bm.to_mesh(o.data); bm.free()
+def realize(o):
+    me = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get())); o.modifiers.clear(); o.data = me
 def finish(o, material, bevel=0.0, sub=0, solid=0.0, keep=True, smooth=True):
     sc.collection.objects.link(o); o.data.materials.append(M[material])
     if solid: md = o.modifiers.new('so', 'SOLIDIFY'); md.thickness = solid; md.offset = 0
@@ -50,10 +56,7 @@ def finish(o, material, bevel=0.0, sub=0, solid=0.0, keep=True, smooth=True):
     if sub: md = o.modifiers.new('ss', 'SUBSURF'); md.levels = md.render_levels = sub
     if smooth:
         for p in o.data.polygons: p.use_smooth = True
-        if not sub:
-            bm = bmesh.new(); bm.from_mesh(o.data)
-            for e in bm.edges: e.smooth = not (e.is_manifold and e.calc_face_angle(0) > math.radians(40))
-            bm.to_mesh(o.data); bm.free()
+        if not sub: sharpen(o)
     if keep: static.append(o)
     return o
 def mesh_from(name, bm):
@@ -88,6 +91,10 @@ def rrect(w, h, r, k=3, far_r=None):
         for i in range(k + 1):
             a = math.radians(a0 + 90 * i / k); pts.append((cx + q * math.cos(a), cy + q * math.sin(a)))
     return pts
+def join_rings(bm, rings):
+    n = len(rings[0])
+    for r0, r1 in zip(rings, rings[1:]):
+        for k in range(n): bm.faces.new((r0[k], r0[(k + 1) % n], r1[(k + 1) % n], r1[k]))
 def sweep(name, path, profile, normal_of, material, sub=0, caps=True):
     bm = bmesh.new(); rings = []
     pts = [Vector(p[:3]) for p in path]
@@ -95,16 +102,13 @@ def sweep(name, path, profile, normal_of, material, sub=0, caps=True):
         t = (pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]).normalized()
         nv = normal_of(p, t); nv = (nv - t * nv.dot(t)).normalized(); s = t.cross(nv)
         rings.append([bm.verts.new(p + s * a + nv * b) for a, b in profile])
-    m = len(profile)
-    for r0, r1 in zip(rings, rings[1:]):
-        for k in range(m): bm.faces.new((r0[k], r0[(k + 1) % m], r1[(k + 1) % m], r1[k]))
+    join_rings(bm, rings)
     if caps: bm.faces.new(rings[0][::-1]); bm.faces.new(rings[-1])
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     return finish(mesh_from(name, bm), material, 0, sub)
 def loft(name, rings, material, bevel=0.0, sub=0):
-    bm = bmesh.new(); V = [[bm.verts.new(p) for p in r] for r in rings]; m = len(rings[0])
-    for r0, r1 in zip(V, V[1:]):
-        for k in range(m): bm.faces.new((r0[k], r0[(k + 1) % m], r1[(k + 1) % m], r1[k]))
+    bm = bmesh.new(); V = [[bm.verts.new(p) for p in r] for r in rings]
+    join_rings(bm, V)
     bm.faces.new(V[0][::-1]); bm.faces.new(V[-1])
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     return finish(mesh_from(name, bm), material, bevel, sub)
@@ -120,9 +124,7 @@ def ribbon(name, inner, outer, material, thick=0.016, k=12, face=None):
             q = 2 * math.pi * j / (2 * k); c, d = math.cos(q), math.sin(q)
             ring.append(bm.verts.new(mid[i] + half * math.copysign(abs(c) ** 0.7, c) + nv * thick * math.copysign(abs(d) ** 0.7, d)))
         rings.append(ring)
-    m = 2 * k
-    for r0, r1 in zip(rings, rings[1:]):
-        for j in range(m): bm.faces.new((r0[j], r0[(j + 1) % m], r1[(j + 1) % m], r1[j]))
+    join_rings(bm, rings)
     bm.faces.new(rings[0][::-1]); bm.faces.new(rings[-1])
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     return finish(mesh_from(name, bm), material, 0, 0)
@@ -468,7 +470,7 @@ for s in (-1, 1):
     for n in ('frame', 'block', 'blockTop'): o.data.materials.append(M[n])
     md = o.modifiers.new('dc', 'DECIMATE'); md.decimate_type = 'DISSOLVE'; md.angle_limit = math.radians(0.5); md.delimit = {'MATERIAL'}
     o.modifiers.new('tr', 'TRIANGULATE')
-    me = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get())); o.modifiers.clear(); o.data = me
+    realize(o); me = o.data
     if 'sharp_edge' in me.attributes: me.attributes.remove(me.attributes['sharp_edge'])
     me.validate(); me.update()
     normals = []
@@ -533,12 +535,10 @@ TRIM_Y, TRIM_X, TRIM_H = (DECK_GRILLE_Y[1] - 0.002, WS_Y), 0.64, 0.006
 ribbon('windscreenTrim', *[[(TRIM_X * (i / 16 - 1), y, deck_z(y) + DECK_THICK / 2) for i in range(33)] for y in TRIM_Y], 'lightGrey', TRIM_H,
        face=(0, WS_Y, 2.0))
 
-VISOR_FLIP = math.radians(93)
+with open(os.path.join(HERE, 'shared.json')) as f: VISOR_FLIP = math.radians(json.load(f)['visorFlipDegrees'])
 VISOR_X, VISOR_Y, VISOR_W, VISOR_D, VISOR_R, VISOR_HINGE_R = 0.31, 0.68, 0.40, 0.17, 0.022, 0.005
 VISOR_THICK, VISOR_EDGE, VISOR_GAP, RECESS_DEPTH = 0.013, 0.0035, 0.004, 0.0155
 VISORS, HINGES = {}, {}
-def realize(o):
-    me = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get())); o.modifiers.clear(); o.data = me
 def mark_uncovered(o, uncovered):
     o.data.attributes.new('uncovered', 'BOOLEAN', 'FACE').data.foreach_set('value', [uncovered(p) for p in o.data.polygons])
 def build_visors():
@@ -546,9 +546,8 @@ def build_visors():
     def ceiling(x, y): return tree.ray_cast(Vector((x, y, 1.2)), Vector((0, 0, 1)))[0].z
     def panel(name, s, grow, low, high, material, bevel):
         bm = bmesh.new(); outline = rrect(VISOR_W + 2 * grow, VISOR_D + 2 * grow, VISOR_R + grow, 6, VISOR_HINGE_R + grow)
-        rings = [[bm.verts.new((s * VISOR_X + x, VISOR_Y + y, z)) for x, y in outline] for z in (low, high)]; n = len(outline)
-        bm.faces.new(rings[0][::-1]); bm.faces.new(rings[1])
-        for k in range(n): bm.faces.new((rings[0][k], rings[0][(k + 1) % n], rings[1][(k + 1) % n], rings[1][k]))
+        rings = [[bm.verts.new((s * VISOR_X + x, VISOR_Y + y, z)) for x, y in outline] for z in (low, high)]
+        bm.faces.new(rings[0][::-1]); bm.faces.new(rings[1]); join_rings(bm, rings)
         for i in range(1, 12):
             bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(s * VISOR_X + VISOR_W * (i / 12 - 0.5), 0, 0), plane_no=(1, 0, 0))
         for v in bm.verts: v.co.z += ceiling(v.co.x, v.co.y)
@@ -569,9 +568,7 @@ def build_visors():
         return (abs(x) < VISOR_W / 2 + VISOR_GAP + 1e-4 and abs(y) < VISOR_D / 2 + VISOR_GAP + 1e-4
                 and 1e-4 < p.center.z - ceiling(p.center.x, p.center.y) < RECESS_DEPTH + 1e-3)
     mark_uncovered(headliner, in_recess)
-    bm = bmesh.new(); bm.from_mesh(headliner.data)
-    for e in bm.edges: e.smooth = not (e.is_manifold and e.calc_face_angle(0) > math.radians(40))
-    bm.to_mesh(headliner.data); bm.free()
+    sharpen(headliner)
 build_visors()
 def flip(name): return HINGES[name] @ Matrix.Rotation(VISOR_FLIP, 4, 'X') @ HINGES[name].inverted()
 box('overhead', (0.16, 0.25, 0.04), (0, 0.67, 1.352), 'lightGrey', 0.012, 1)

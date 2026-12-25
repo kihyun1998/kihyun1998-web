@@ -71,7 +71,7 @@ python3 tools/cabin/bake_kaggle.py            # 2048 px, 256 samples
 python3 tools/cabin/bake_kaggle.py 1024 64    # a quick look
 ```
 
-Pushes `cabin.py` and `lightmap_tags.py` (`KERNEL_FILES` in `bake_kaggle.py`) to the private GPU kernel
+Pushes `cabin.py`, `lightmap_tags.py` and `shared.json` (`KERNEL_FILES` in `bake_kaggle.py`) to the private GPU kernel
 `kihyun1998/cabin-bake` (`KERNEL`), waits for the run, and
 downloads `cabin.glb`, a `light_<tag>.hdr` for each tag in `lightmap_tags.py`, the thirteen views as Cycles day renders (`day_home.png` and
 so on) and the run log into `out/`, and removes the denoised lightmaps of the bake before. Each HDR holds the baked
@@ -85,8 +85,8 @@ named `Screen` and is not baked, and the side glass is two separate objects name
 with a see-through material. Each seat's back, headrest and headrest posts are baked as part of the Cabin and then split
 off it into `SeatBackLeft` and `SeatBackRight`, which keep the Cabin's lightmap UVs and read the same lightmaps. The sun
 visors are split off the same way into `VisorLeft` and `VisorRight`; each one's origin is its hinge, with its local X axis
-along the hinge, so the page flips a visor by turning it about that axis by `VISOR_FLIP`. The page keeps its own copy of
-that angle in `src/lib/cabin-scene.ts`; keep the two the same.
+along the hinge, so the page flips a visor by turning it about that axis by `VISOR_FLIP`. The angle is
+in `shared.json`, which both `cabin.py` and the page read; the light a flipped visor uncovers is baked at that angle, so a new one needs a bake.
 
 Each lightmap is baked twice, with the sun visors stowed and with both down. The faces a flipped visor uncovers (its upper
 side and its edges, and the recess it lies in) take their light from the second bake, and everything else from the first; the
