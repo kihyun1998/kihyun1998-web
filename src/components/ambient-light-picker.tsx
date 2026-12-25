@@ -19,7 +19,7 @@ export function AmbientLightPicker() {
 
 function Picker() {
   const current = useSyncExternalStore(ambientColour.subscribe, ambientColour.get, ambientColour.get);
-  const { open, setOpen, box, button, id, closeOnEscape } = usePopover();
+  const { open, box, button, id, press, closeOnEscape, closeOnLeave } = usePopover();
   const radios = useRef(new Map<AmbientColour['id'], HTMLButtonElement>());
 
   useEffect(() => {
@@ -42,14 +42,12 @@ function Picker() {
       ref={box}
       className="inline-flex"
       onKeyDown={keyDown}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
-      }}
+      onBlur={closeOnLeave}
     >
       <button
         ref={button}
         type="button"
-        onClick={() => setOpen(!open)}
+        onClick={press}
         aria-label={`Ambient light colour: ${current.name}`}
         aria-expanded={open}
         aria-controls={id}
@@ -61,7 +59,8 @@ function Picker() {
       {open && (
         <span
           id={id}
-          className="absolute top-full right-7 z-50 -mt-7 flex flex-col gap-2.5 rounded-xl bg-black/75 p-3 text-white shadow-lg backdrop-blur"
+          tabIndex={-1}
+          className="absolute top-full right-7 z-50 -mt-7 flex flex-col gap-2.5 rounded-xl bg-black/75 p-3 text-white shadow-lg outline-none backdrop-blur"
         >
           <span className="text-[11px] font-semibold tracking-wide text-white/70 uppercase" aria-hidden>
             Ambient light

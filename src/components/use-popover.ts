@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react';
 import { THEME_TOGGLE_SELECTOR } from '@/components/theme-toggle';
 import { handFocus } from '@/lib/cabin-focus';
 
@@ -32,5 +32,14 @@ export function usePopover() {
     button.current?.focus();
   };
 
-  return { open, setOpen, box, button, id, closeOnEscape };
+  const closeOnLeave = (event: FocusEvent) => {
+    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+  };
+
+  const press = () => {
+    button.current?.focus();
+    setOpen(!open);
+  };
+
+  return { open, box, button, id, press, closeOnEscape, closeOnLeave };
 }
