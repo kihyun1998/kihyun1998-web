@@ -1,6 +1,8 @@
 # Blender axes: x right, y forward, z up. glTF export maps (x, y, z) -> three.js (x, z, -y).
 import bpy, bmesh, math, mathutils, time, os, sys
+import numpy as np
 from mathutils import Vector, Matrix
+from mathutils.bvhtree import BVHTree
 
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 from lightmap_tags import DOMES, TAGS
@@ -33,6 +35,7 @@ M = {
     'leather': mat('leather', '#434343', 0.42), 'carpet': mat('carpet', '#565656', 1.0),
     'piano': mat('piano', '#111111', 0.15, 0.3), 'strip': mat('strip', '#d9d2c6', 0.4, emit='#ffffff'),
     **{k: mat(k, '#e8e6e1', 0.5, emit='#ffffff') for k in DOMES}, 'ambient': mat('ambient', '#d0d4dc', 0.4, emit='#ffffff'), 'red': mat('red', '#7d1d1d', 0.4),
+    'visor': mat('visor', '#b4b4b4', 0.85),
     'screen': mat('screen', '#08080a', 0.2),
     'body': mat('body', '#6f5c3c', 0.35, 0.3), 'glass': mat('glass', '#1a1f1e', 0.05, alpha=0.25),
     'road': mat('road', '#a8a8a8', 0.9),
@@ -79,11 +82,11 @@ def spline(pts, n=6):
             t = k / n
             out.append(0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (3 * p1 - p0 - 3 * p2 + p3) * t ** 3))
     out.append(P[-1]); return out
-def rrect(w, h, r, k=3):
-    pts = []
-    for cx, cy, a0 in ((w / 2 - r, h / 2 - r, 0), (-w / 2 + r, h / 2 - r, 90), (-w / 2 + r, -h / 2 + r, 180), (w / 2 - r, -h / 2 + r, 270)):
+def rrect(w, h, r, k=3, far_r=None):
+    pts = []; f = r if far_r is None else far_r
+    for cx, cy, a0, q in ((w / 2 - f, h / 2 - f, 0, f), (-w / 2 + f, h / 2 - f, 90, f), (-w / 2 + r, -h / 2 + r, 180, r), (w / 2 - r, -h / 2 + r, 270, r)):
         for i in range(k + 1):
-            a = math.radians(a0 + 90 * i / k); pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+            a = math.radians(a0 + 90 * i / k); pts.append((cx + q * math.cos(a), cy + q * math.sin(a)))
     return pts
 def sweep(name, path, profile, normal_of, material, sub=0, caps=True):
     bm = bmesh.new(); rings = []
@@ -530,7 +533,47 @@ TRIM_Y, TRIM_X, TRIM_H = (DECK_GRILLE_Y[1] - 0.002, WS_Y), 0.64, 0.006
 ribbon('windscreenTrim', *[[(TRIM_X * (i / 16 - 1), y, deck_z(y) + DECK_THICK / 2) for i in range(33)] for y in TRIM_Y], 'lightGrey', TRIM_H,
        face=(0, WS_Y, 2.0))
 
-for s in (-1, 1): box(f'visor{s}', (0.42, 0.17, 0.03), (s * 0.30, 0.69, 1.345), 'lightGrey', 0.012, 1, Matrix.Rotation(math.radians(18), 4, 'X').to_quaternion())
+VISOR_FLIP = math.radians(93)
+VISOR_X, VISOR_Y, VISOR_W, VISOR_D, VISOR_R, VISOR_HINGE_R = 0.31, 0.68, 0.40, 0.17, 0.022, 0.005
+VISOR_THICK, VISOR_EDGE, VISOR_GAP, RECESS_DEPTH = 0.013, 0.0035, 0.004, 0.0155
+VISORS, HINGES = {}, {}
+def realize(o):
+    me = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get())); o.modifiers.clear(); o.data = me
+def mark_uncovered(o, uncovered):
+    o.data.attributes.new('uncovered', 'BOOLEAN', 'FACE').data.foreach_set('value', [uncovered(p) for p in o.data.polygons])
+def build_visors():
+    headliner = bpy.data.objects['headliner']; tree = BVHTree.FromObject(headliner, bpy.context.evaluated_depsgraph_get())
+    def ceiling(x, y): return tree.ray_cast(Vector((x, y, 1.2)), Vector((0, 0, 1)))[0].z
+    def panel(name, s, grow, low, high, material, bevel):
+        bm = bmesh.new(); outline = rrect(VISOR_W + 2 * grow, VISOR_D + 2 * grow, VISOR_R + grow, 6, VISOR_HINGE_R + grow)
+        rings = [[bm.verts.new((s * VISOR_X + x, VISOR_Y + y, z)) for x, y in outline] for z in (low, high)]; n = len(outline)
+        bm.faces.new(rings[0][::-1]); bm.faces.new(rings[1])
+        for k in range(n): bm.faces.new((rings[0][k], rings[0][(k + 1) % n], rings[1][(k + 1) % n], rings[1][k]))
+        for i in range(1, 12):
+            bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(s * VISOR_X + VISOR_W * (i / 12 - 0.5), 0, 0), plane_no=(1, 0, 0))
+        for v in bm.verts: v.co.z += ceiling(v.co.x, v.co.y)
+        o = finish(mesh_from(name, bm), material, bevel, keep=False); realize(o); return o
+    for s, name in ((-1, 'VisorLeft'), (1, 'VisorRight')):
+        recess = panel(f'recess{s}', s, VISOR_GAP, -0.02, RECESS_DEPTH, 'headliner', 0)
+        cut = headliner.modifiers.new('recess', 'BOOLEAN'); cut.operation = 'DIFFERENCE'; cut.solver = 'EXACT'; cut.object = recess
+        visor = panel(f'visor{s}', s, 0, 0, VISOR_THICK, 'visor', VISOR_EDGE); static.append(visor); VISORS[name] = [visor]
+        mark_uncovered(visor, lambda p: p.normal.z > -0.5)
+        y = VISOR_Y + (VISOR_D - VISOR_THICK) / 2
+        left, right = (Vector((x, y, ceiling(x, y) + VISOR_THICK / 2)) for x in (s * VISOR_X - VISOR_W / 2, s * VISOR_X + VISOR_W / 2))
+        across = (right - left).normalized(); along = Vector((0, 1, 0))
+        HINGES[name] = Matrix.Translation((left + right) / 2) @ Matrix((across, along, across.cross(along))).transposed().to_4x4()
+    realize(headliner)
+    for s in (-1, 1): bpy.data.objects.remove(bpy.data.objects[f'recess{s}'])
+    def in_recess(p):
+        x, y = abs(p.center.x) - VISOR_X, p.center.y - VISOR_Y
+        return (abs(x) < VISOR_W / 2 + VISOR_GAP + 1e-4 and abs(y) < VISOR_D / 2 + VISOR_GAP + 1e-4
+                and 1e-4 < p.center.z - ceiling(p.center.x, p.center.y) < RECESS_DEPTH + 1e-3)
+    mark_uncovered(headliner, in_recess)
+    bm = bmesh.new(); bm.from_mesh(headliner.data)
+    for e in bm.edges: e.smooth = not (e.is_manifold and e.calc_face_angle(0) > math.radians(40))
+    bm.to_mesh(headliner.data); bm.free()
+build_visors()
+def flip(name): return HINGES[name] @ Matrix.Rotation(VISOR_FLIP, 4, 'X') @ HINGES[name].inverted()
 box('overhead', (0.16, 0.25, 0.04), (0, 0.67, 1.352), 'lightGrey', 0.012, 1)
 for k, s in zip(DOMES, (-1, 1), strict=True): box(k, (0.045, 0.06, 0.008), (s * 0.04, 0.6, 1.331), k, 0.004)
 box('stop', (0.022, 0.022, 0.008), (0, 0.6, 1.33), 'red', 0.004)
@@ -596,8 +639,10 @@ DASHEND = camera('dashend', (-0.3, 0.45, 1.05), (-0.62, 1.05, 0.86), 50)
 LEFT = camera('left', (-0.5876, 0.1471, OPENING_Z), ORBIT_C, 60, 'VERTICAL')
 RIGHT = camera('right', (0.5876, 0.1471, OPENING_Z), ORBIT_C, 60, 'VERTICAL')
 OUTSIDE = camera('outside', (-3.0, 5.4, 1.7), (0.1, 1.5, 0.75), 34)
+CEILING = camera('ceiling', (-0.16, 0.12, 1.12), (0.0, 0.72, 1.3), 80)
 SHOTS = [(HOME, 1470, 729), (LEFT, 1470, 729), (RIGHT, 1470, 729), (FRONT, 1280, 960), (DOOR, 1280, 720), (CORNER, 1280, 960),
-         (RDOOR, 1280, 720), (SIDE, 1600, 800), (DASHEND, 1280, 720), (OUTSIDE, 1280, 960)]
+         (RDOOR, 1280, 720), (SIDE, 1600, 800), (DASHEND, 1280, 720), (OUTSIDE, 1280, 960), (CEILING, 1280, 960)]
+VISORS_DOWN_SHOTS = [(HOME, 1470, 729), (CEILING, 1280, 960)]
 LEFT_SIDE = ('door-1', 'release-1', 'glass-1', 'rail-1', 'bpillar-1', 'grille-1', 'doorBar-1')
 SEAT_BACKS_AND_PARTITION = ('back-', 'back0', 'head-', 'head0', 'post', 'partition')
 SEATS = ('cush', 'back', 'head', 'post', 'base', 'console', 'armrest', 'armPost', 'cup', 'winSwitch')
@@ -613,7 +658,8 @@ def hidden_seat_backs(c):
     return hidden
 
 def shoot(prefix):
-    for c, w, h in SHOTS:
+    for c, w, h, down in [(*shot, '') for shot in SHOTS] + [(*shot, '_visors_down') for shot in VISORS_DOWN_SHOTS]:
+        for name, (visor,) in VISORS.items(): visor.matrix_world = flip(name) if down else Matrix()
         near = hidden_seat_backs(c) if c in PAGE_VIEWS else set()
         for o in bpy.data.objects:
             if o.name in LEFT_SIDE: o.hide_render = c in (DOOR, SIDE)
@@ -621,8 +667,9 @@ def shoot(prefix):
             if o.name.startswith(SEAT_BACKS_AND_PARTITION): o.hide_render = c in (FRONT, SIDE) or o.name in near
             if o.name in ('body', 'tub'): o.hide_render = (c is SIDE)
         sc.camera = c; sc.render.resolution_x, sc.render.resolution_y = w, h
-        sc.render.filepath = os.path.join(OUT, f'{prefix}_{c.name}.png')
-        t = time.time(); bpy.ops.render.render(write_still=True); print(f'TIME {prefix}_{c.name}_s {time.time() - t:.2f}')
+        shot = f'{prefix}_{c.name}{down}'; sc.render.filepath = os.path.join(OUT, f'{shot}.png')
+        t = time.time(); bpy.ops.render.render(write_still=True); print(f'TIME {shot}_s {time.time() - t:.2f}')
+    for visor, in VISORS.values(): visor.matrix_world = Matrix()
     for o in bpy.data.objects: o.hide_render = False
 
 def measure():
@@ -685,12 +732,8 @@ def view_rays():
 def in_view(across, up, along):
     return along > 0 and ((across <= REACH[0] * along and up <= VIEW_TAN[1] * along) or (across <= VIEW_TAN[0] * along and up <= REACH[1] * along))
 def seen_from_page(cabin):
-    from mathutils.bvhtree import BVHTree
     me = cabin.data; W = cabin.matrix_world; co = [W @ v.co for v in me.vertices]; polys = [tuple(p.vertices) for p in me.polygons]
-    back_of = {}
-    for name in SEAT_BACK_PARTS:
-        g = cabin.vertex_groups[name].index; inside = {v.index for v in me.vertices if any(e.group == g for e in v.groups)}
-        back_of.update({i: name for i, p in enumerate(polys) if all(v in inside for v in p)})
+    back_of = {i: name for name in SEAT_BACK_PARTS for i in faces_in(cabin, name)}
     boxes = {}
     for name in SEAT_BACK_PARTS:
         P = [co[v] for i, n in back_of.items() if n == name for v in polys[i]]
@@ -719,12 +762,18 @@ def seen_from_page(cabin):
             if j == slot[i] and (dist[i] is None or d < dist[i]): dist[i] = d
         if missed is None: missed = [i for i in range(len(polys)) if dist[i] is None]
     return dist
+def verts_in(cabin, name):
+    g = cabin.vertex_groups[name].index; return {v.index for v in cabin.data.vertices if any(e.group == g for e in v.groups)}
+def faces_in(cabin, name):
+    inside = verts_in(cabin, name)
+    return [p.index for p in cabin.data.polygons if all(v in inside for v in p.vertices)]
+def uncovered_faces(cabin):
+    out = np.zeros(len(cabin.data.polygons), dtype=bool); cabin.data.attributes['uncovered'].data.foreach_get('value', out); return out
 PART_NAMES = []
 def unwrap():
-    import numpy as np
     from bpy_extras.mesh_utils import mesh_linked_uv_islands
     from mathutils.kdtree import KDTree
-    for name, parts in SEAT_BACK_PARTS.items():
+    for name, parts in {**SEAT_BACK_PARTS, **VISORS}.items():
         for o in parts: o.vertex_groups.new(name=name).add(range(len(o.data.vertices)), 1.0, 'REPLACE')
     bpy.ops.object.select_all(action='DESELECT')
     for o in static: o.select_set(True)
@@ -744,6 +793,10 @@ def unwrap():
     uv = me.uv_layers['Lightmap']              # the layer as it is after edit mode
     uvs = np.empty(2 * len(uv.data), dtype=np.float32); uv.data.foreach_get('uv', uvs); uvs = uvs.reshape(-1, 2)
     centre = [W @ p.center for p in me.polygons]; faces_of = {}; count = {True: 0, False: 0}
+    uncovered = uncovered_faces(cabin); eyes = [eye for eye, _ in page_eyes()]
+    for name in VISORS:
+        for i in faces_in(cabin, name): centre[i] = flip(name) @ centre[i] if uncovered[i] else centre[i]
+    for i in np.flatnonzero(uncovered): dist[i] = min((centre[i] - eye).length for eye in eyes)
     for p in me.polygons:
         for key in p.edge_keys: faces_of.setdefault(key, []).append(p.index)
     for island in mesh_linked_uv_islands(me):
@@ -758,14 +811,14 @@ def unwrap():
                     if gap < KEEP: dist[i] = dist[seen[k]]
         left = set(island)
         while left:
-            start = left.pop(); piece = [start]; kind = dist[start] is None
+            start = left.pop(); piece = [start]; kind = dist[start] is None; apart = uncovered[start]
             for i in piece:
                 for key in me.polygons[i].edge_keys:
                     for j in faces_of[key]:
-                        if j in left and (dist[j] is None) == kind: left.discard(j); piece.append(j)
+                        if j in left and (dist[j] is None) == kind and uncovered[j] == apart: left.discard(j); piece.append(j)
             scale = UNSEEN if kind else math.sqrt(FAR / min(max(min(dist[i] for i in piece), NEAR), FAR)); count[kind] += 1
             loops = [l for i in piece for l in me.polygons[i].loop_indices]; c = uvs[loops].mean(axis=0)
-            uvs[loops] = c + (uvs[loops] - c) * scale
+            uvs[loops] = c + (uvs[loops] - c) * scale + (2 if apart else 0)
     print('MEASURE pieces seen', count[False], 'unseen', count[True])
     unseen = np.array([d is None for d in dist]); loop_face = np.repeat(np.arange(len(me.polygons)), [p.loop_total for p in me.polygons])
     hidden = unseen[loop_face]
@@ -798,7 +851,7 @@ def unwrap():
     me.polygons.foreach_set('select', np.ones(len(me.polygons), dtype=bool))
     return cabin, dist
 def measure_uv(cabin, dist):
-    import numpy as np, re
+    import re
     me = cabin.data; n = len(me.polygons); W = cabin.matrix_world
     uvs = np.empty(2 * len(me.uv_layers['Lightmap'].data), dtype=np.float64); me.uv_layers['Lightmap'].data.foreach_get('uv', uvs); uvs = uvs.reshape(-1, 2)
     area = np.zeros(n); uv_area = np.zeros(n); part = np.zeros(n, dtype=np.int32); me.attributes['part'].data.foreach_get('value', part)
@@ -859,8 +912,32 @@ shoot('day')
 for o in glass: o.hide_render = True
 cabin, _ = unwrap()
 
+def visor_poses():
+    stowed = np.empty(3 * len(cabin.data.vertices), dtype=np.float32); cabin.data.vertices.foreach_get('co', stowed)
+    down = stowed.copy().reshape(-1, 3); W = cabin.matrix_world
+    for name in VISORS:
+        move = W.inverted() @ flip(name) @ W
+        for i in verts_in(cabin, name): down[i] = move @ cabin.data.vertices[i].co
+    return stowed, down.ravel()
+def pose(co): cabin.data.vertices.foreach_set('co', co); cabin.data.update()
+def uncovered_texels():
+    me = cabin.data; me.calc_loop_triangles(); uncovered = uncovered_faces(cabin); out = np.zeros((SIZE, SIZE), dtype=bool)
+    uv = np.empty(2 * len(me.loops), dtype=np.float32); me.uv_layers['Lightmap'].data.foreach_get('uv', uv); uv = uv.reshape(-1, 2) * SIZE
+    for t in me.loop_triangles:
+        if not uncovered[t.polygon_index]: continue
+        P = uv[list(t.loops)]; x0, y0 = np.maximum(np.floor(P.min(axis=0)).astype(int) - MARGIN, 0); x1, y1 = np.ceil(P.max(axis=0)).astype(int) + MARGIN
+        y, x = np.mgrid[y0:min(y1, SIZE), x0:min(x1, SIZE)] + 0.5; near = np.zeros(x.shape, dtype=bool); sides = []
+        for a, b in zip(P, np.roll(P, -1, axis=0)):
+            e = b - a; k = np.clip(((x - a[0]) * e[0] + (y - a[1]) * e[1]) / max(e @ e, 1e-12), 0, 1)
+            near |= np.hypot(x - a[0] - k * e[0], y - a[1] - k * e[1]) <= MARGIN; sides.append(e[0] * (y - a[1]) - e[1] * (x - a[0]))
+        out[y0:min(y1, SIZE), x0:min(x1, SIZE)] |= near | np.all(np.array(sides) >= 0, axis=0) | np.all(np.array(sides) <= 0, axis=0)
+    return out
+STOWED, DOWN = visor_poses()
+UNCOVERED = uncovered_texels()
+print(f'MEASURE texels baked with the visors down: {UNCOVERED.mean() * 100:.2f}% of the map')
+
 baked = set()
-def bake(tag):
+def bake_light(tag):
     img = bpy.data.images.new(f'light_{tag}', SIZE, SIZE, float_buffer=True)
     img.colorspace_settings.name = 'Non-Color'
     for m in cabin.data.materials:
@@ -869,9 +946,14 @@ def bake(tag):
     sc.cycles.samples = SAMPLES; sc.render.bake.margin = MARGIN
     sc.render.bake.use_pass_direct = True; sc.render.bake.use_pass_indirect = True; sc.render.bake.use_pass_color = False
     t = time.time(); bpy.ops.object.bake(type='DIFFUSE'); print(f'TIME bake_{tag}_s {time.time() - t:.1f} size {SIZE} samples {SAMPLES}')
-    img.filepath_raw = os.path.join(OUT, f'light_{tag}.hdr'); img.file_format = 'HDR'; img.save()
     for m in cabin.data.materials:
         for n in [n for n in m.node_tree.nodes if n.type in ('TEX_IMAGE', 'UVMAP')]: m.node_tree.nodes.remove(n)
+    px = np.empty(SIZE * SIZE * 4, dtype=np.float32); img.pixels.foreach_get(px); return img, px.reshape(SIZE, SIZE, 4)
+def bake(tag):
+    pose(DOWN); _, down = bake_light(f'{tag}_visors_down')
+    pose(STOWED); img, px = bake_light(tag)
+    px[UNCOVERED] = down[UNCOVERED]; img.pixels.foreach_set(px.ravel())
+    img.filepath_raw = os.path.join(OUT, f'light_{tag}.hdr'); img.file_format = 'HDR'; img.save()
     baked.add(tag)
 
 AMBIENT = {'foot': 3.0, 'bar': 10.0, 'strip': 6.0}
@@ -898,20 +980,18 @@ for k in DOMES:
     emission(k, 0)
 if baked != set(TAGS): sys.exit(f'baked the lightmaps {sorted(baked)}, but lightmap_tags.py lists {sorted(TAGS)}')
 
-seat_backs = []
-for name in SEAT_BACK_PARTS:
+parts = []
+for name in (*SEAT_BACK_PARTS, *VISORS):
     bpy.ops.object.select_all(action='DESELECT'); cabin.select_set(True); bpy.context.view_layer.objects.active = cabin
     bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='DESELECT')
     cabin.vertex_groups.active = cabin.vertex_groups[name]; bpy.ops.object.vertex_group_select()
     bpy.ops.mesh.separate(type='SELECTED'); bpy.ops.object.mode_set(mode='OBJECT')
     part = next(o for o in bpy.context.selected_objects if o is not cabin); part.name = part.data.name = name
-    seat_backs.append(part)
-for o in (cabin, *seat_backs): o.vertex_groups.clear()
+    parts.append(part)
+    if name in VISORS: part.data.transform(HINGES[name].inverted() @ part.matrix_world); part.matrix_world = HINGES[name]
+for o in (cabin, *parts): o.vertex_groups.clear()
+for o, name in zip(glass, ('GlassLeft', 'GlassRight'), strict=True): o.hide_render = False; o.name = o.data.name = name
 bpy.ops.object.select_all(action='DESELECT')
-for o in glass: o.hide_render = False; o.select_set(True)
-bpy.context.view_layer.objects.active = glass[0]
-bpy.ops.object.join(); side_glass = bpy.context.object; side_glass.name = 'Glass'
-bpy.ops.object.select_all(action='DESELECT')
-for o in (cabin, scr, side_glass, *seat_backs): o.select_set(True)
+for o in (cabin, scr, *glass, *parts): o.select_set(True)
 bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, 'cabin.glb'), use_selection=True, export_format='GLB', export_yup=True, export_texcoords=True, export_apply=True)
-print('DONE', len(cabin.data.polygons), 'faces;', ', '.join(f'{o.name} {len(o.data.polygons)}' for o in seat_backs))
+print('DONE', len(cabin.data.polygons), 'faces;', ', '.join(f'{o.name} {len(o.data.polygons)}' for o in parts))

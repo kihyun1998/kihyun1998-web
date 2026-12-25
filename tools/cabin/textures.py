@@ -54,7 +54,7 @@ PHOTOS = {'carpet': {'url': 'https://dl.polyhaven.org/file/ph-assets/Textures/jp
                      'sha256': '6337d3ef1a11ca8bea2d31b86da15a65f10ae92c7f3345fae62924bae194f6c0', 'tile': 0.6, 'px': 512}}
 MATERIALS = {'leather': 'leather', 'insert': 'felt', 'headliner': 'felt', 'carpet': 'carpet',
              'dash': 'stipple', 'dashBand': 'stipple', 'darkGrey': 'stipple', 'midGrey': 'stipple',
-             'lightGrey': 'stipple', 'frame': 'stipple'}
+             'lightGrey': 'stipple', 'frame': 'stipple', 'visor': 'stipple'}
 
 def linear(x): return np.where(x <= 0.04045, x / 12.92, np.power((x + 0.055) / 1.055, 2.4))
 

@@ -24,14 +24,16 @@ their tests in `cabin-rules.test.ts` change with them.
 $BLENDER -b --factory-startup --python-exit-code 1 --python tools/cabin/cabin.py -- wb
 ```
 
-Writes ten Workbench previews: `out/wb_home.png` (the page's opening view: same eye, target and 60° height),
+Writes thirteen Workbench previews: `out/wb_home.png` (the page's opening view: same eye, target and 60° height),
 `out/wb_left.png` and `out/wb_right.png` (the orbit's left and right limits at the opening view's height; these three
 hide the seat backs the page hides from that eye, by `SEAT_BACK_NEAR`, a copy of the page's; keep the two the same),
 `out/wb_front.png` (a centred front view like the maker's rider-guide image, seat backs left out), `out/wb_door.png`
 (through the open left door), `out/wb_corner.png` (a close look at where the right A-pillar meets the headliner),
 `out/wb_rdoor.png` (the right door from the left seat), `out/wb_side.png` (the right door card square on, the left
-side, the body, the footwell and the seats left out), `out/wb_dashend.png` (the left end of the dash) and `out/wb_outside.png` (the
-front three-quarter view of the maker's exterior image, for the hood and fenders). No Cycles, a few seconds. Workbench
+side, the body, the footwell and the seats left out), `out/wb_dashend.png` (the left end of the dash), `out/wb_outside.png` (the
+front three-quarter view of the maker's exterior image, for the hood and fenders), `out/wb_ceiling.png` (up at the sun visors,
+the overhead console and the camera pod), and the opening and ceiling views again with both sun visors flipped down,
+`out/wb_home_visors_down.png` and `out/wb_ceiling_visors_down.png`. No Cycles, a few seconds. Workbench
 draws no transparency, so the side glass shows as opaque dark grey there.
 
 It also prints `MEASURE` lines read from the built meshes: the length from the windscreen base to the B-pillar, the
@@ -71,7 +73,7 @@ python3 tools/cabin/bake_kaggle.py 1024 64    # a quick look
 
 Pushes `cabin.py` and `lightmap_tags.py` (`KERNEL_FILES` in `bake_kaggle.py`) to the private GPU kernel
 `kihyun1998/cabin-bake` (`KERNEL`), waits for the run, and
-downloads `cabin.glb`, a `light_<tag>.hdr` for each tag in `lightmap_tags.py`, the ten views as Cycles day renders (`day_home.png` and
+downloads `cabin.glb`, a `light_<tag>.hdr` for each tag in `lightmap_tags.py`, the thirteen views as Cycles day renders (`day_home.png` and
 so on) and the run log into `out/`, and removes the denoised lightmaps of the bake before. Each HDR holds the baked
 light as Cycles computed it, linear, with no colour curve. `light_ambient.hdr` is the night's ambient layer alone: the
 footwell light under the dash, the door bars and the dash strip, baked in white with every other light off, which the
@@ -79,9 +81,16 @@ page multiplies by the ambient colour and strength and adds to the night lightma
 `light_domeRight.hdr` are one dome light each, its lens baked in white with every other light off, the other lens
 included, which the page multiplies by the dome lights' colour and strength and adds to the day or the night lightmap
 while the visitor has that light on; the night lightmap leaves both out. Every lightmap uses the Cabin's second UV set; the **Cabin Screen** is a separate object
-named `Screen` and is not baked, and the side glass is a separate object named `Glass`, left out of the bake and exported
+named `Screen` and is not baked, and the side glass is two separate objects named `GlassLeft` and `GlassRight`, left out of the bake and exported
 with a see-through material. Each seat's back, headrest and headrest posts are baked as part of the Cabin and then split
-off it into `SeatBackLeft` and `SeatBackRight`, which keep the Cabin's lightmap UVs and read the same lightmaps.
+off it into `SeatBackLeft` and `SeatBackRight`, which keep the Cabin's lightmap UVs and read the same lightmaps. The sun
+visors are split off the same way into `VisorLeft` and `VisorRight`; each one's origin is its hinge, with its local X axis
+along the hinge, so the page flips a visor by turning it about that axis by `VISOR_FLIP`. The page keeps its own copy of
+that angle in `src/lib/cabin-scene.ts`; keep the two the same.
+
+Each lightmap is baked twice, with the sun visors stowed and with both down. The faces a flipped visor uncovers (its upper
+side and its edges, and the recess it lies in) take their light from the second bake, and everything else from the first; the
+run prints what share of the map that is. Why: `docs/map/home-room.md`, "The sun visors".
 
 The script stops at once, with the Kaggle CLI's output, when the push does not report `successfully pushed`. It polls
 every 10 s and waits up to 3 hours for the run to start while Kaggle holds it `QUEUED`, then up to 20 minutes from when
@@ -96,7 +105,7 @@ run, printing `FAIL` with both hashes and removing the tarball, unless the tarba
 on a match it prints `BLENDER_SHA256` and the hash.
 
 The kernel runs `cabin.py -- bake [size] [samples]` (2048 and 256 by default). The same command bakes on this machine,
-on the first of OptiX, CUDA or Metal that Blender finds, and writes the ten Cycles day renders, the lightmaps and
+on the first of OptiX, CUDA or Metal that Blender finds, and writes the thirteen Cycles day renders, the lightmaps and
 `cabin.glb` into `out/`.
 
 ## 4. Denoise
@@ -156,8 +165,8 @@ python3 tools/cabin/verify.py [directory]
 
 Checks the assets in `directory` (`public/cabin/` by default), and exits non-zero listing every failure. It checks
 that every file there is the one the manifest names, that each name matches its content, that
-the GLB is Draco-compressed with a `Cabin` mesh and `SeatBackLeft` and `SeatBackRight` meshes carrying lightmap UVs
-and a separate `Screen` mesh, that the lightmaps are the ones `lightmap_tags.py` lists, all
+the GLB is Draco-compressed with a `Cabin` mesh and `SeatBackLeft`, `SeatBackRight`, `VisorLeft` and `VisorRight` meshes
+carrying lightmap UVs, a separate `Screen` mesh and separate `GlassLeft` and `GlassRight` objects, that the lightmaps are the ones `lightmap_tags.py` lists, all
 AVIF of the same size, with `srgb-thrice` named as each one's encoding in the manifest, and that each surface
 tile is AVIF with a positive tile size and a mean in (0, 1], is used by some surface, and that every surface is a
 material of the GLB and names a listed tile. Then commit `tools/cabin/` and `public/cabin/` together.

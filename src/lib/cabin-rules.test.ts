@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import manifest from '../../public/cabin/manifest.json';
 import {
   AMBIENT_COLOURS,
+  CABIN_PARTS,
   LAYERS,
+  PARTS_AT_REST,
   ambientFor,
   domeLightsAfterPress,
   domeLightsReport,
@@ -12,6 +14,7 @@ import {
   fovFor,
   hasTurned,
   homeFor,
+  isCabinPart,
   isDrag,
   isNear,
   isTap,
@@ -19,6 +22,7 @@ import {
   lightmapColorSpace,
   lightToDraw,
   orbitAnglesAt,
+  partsAfterPress,
   showsHint,
   stalledAsFailed,
   surfaceTexture,
@@ -51,6 +55,27 @@ describe('isTap', () => {
 
   it('rejects a press that starts on one dome lens and ends on the other', () => {
     expect(isTap({ start: { ...press.start, on: 'domeLeft' }, end: { ...press.end, on: 'domeRight' } })).toBe(false);
+  });
+
+  it('counts a quick, still press on either side window or sun visor as a tap', () => {
+    for (const on of CABIN_PARTS) {
+      expect(isTap({ start: { ...press.start, on }, end: { ...press.end, on } })).toBe(true);
+    }
+  });
+
+  it('rejects a drag that starts and ends on the same side window or sun visor', () => {
+    for (const on of CABIN_PARTS) {
+      expect(isTap({ start: { ...press.start, on }, end: { ...press.end, on, x: 120 } })).toBe(false);
+    }
+  });
+
+  it('rejects a press that starts on a side window or a sun visor and ends on anything else', () => {
+    for (const from of CABIN_PARTS) {
+      for (const on of [...CABIN_PARTS, 'domeLeft', 'screen', null] as const) {
+        if (on === from) continue;
+        expect(isTap({ start: { ...press.start, on: from }, end: { ...press.end, on } })).toBe(false);
+      }
+    }
   });
 
   it('rejects a drag that ends on the Cabin Screen but started off it', () => {
@@ -100,6 +125,46 @@ describe('isTap', () => {
 
   it('rejects a press held longer than 400 ms', () => {
     expect(isTap(ending({ at: 1401 }))).toBe(false);
+  });
+});
+
+describe('isCabinPart', () => {
+  it('tells the side windows and sun visors from everything else a press can be on', () => {
+    for (const on of ['windowLeft', 'windowRight', 'visorLeft', 'visorRight'] as const) {
+      expect(isCabinPart(on)).toBe(true);
+    }
+    for (const on of ['screen', 'domeLeft', 'domeRight', null] as const) {
+      expect(isCabinPart(on)).toBe(false);
+    }
+  });
+});
+
+describe('PARTS_AT_REST', () => {
+  it('starts a visit with both side windows up and both sun visors stowed', () => {
+    expect(PARTS_AT_REST).toEqual({ windowLeft: false, windowRight: false, visorLeft: false, visorRight: false });
+  });
+});
+
+describe('partsAfterPress', () => {
+  const rest = { windowLeft: false, windowRight: false, visorLeft: false, visorRight: false };
+  const allDown = { windowLeft: true, windowRight: true, visorLeft: true, visorRight: true };
+
+  it('puts down a side window or sun visor that is at rest and leaves every other part as it is', () => {
+    for (const part of CABIN_PARTS) {
+      expect(partsAfterPress(PARTS_AT_REST, part)).toEqual({ ...rest, [part]: true });
+    }
+  });
+
+  it('takes back a side window or sun visor that is down, or on its way down, and leaves every other part as it is', () => {
+    for (const part of CABIN_PARTS) {
+      expect(partsAfterPress(allDown, part)).toEqual({ ...allDown, [part]: false });
+    }
+  });
+
+  it('leaves the state it was given unchanged', () => {
+    const before = { ...rest, visorRight: true };
+    partsAfterPress(before, 'visorLeft');
+    expect(before).toEqual({ ...rest, visorRight: true });
   });
 });
 

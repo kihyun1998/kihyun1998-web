@@ -19,6 +19,7 @@ import {
 } from '@/lib/cabin-cover';
 import { ambientColour, ambientPickable, loadAmbientColour, pickAmbientColour } from '@/lib/ambient-light';
 import { focusHandoff, focusKeeper } from '@/lib/cabin-focus';
+import { cabinParts, pressPartsThrough } from '@/lib/cabin-parts';
 import {
   ACTED_KEY,
   HINT_IDLE_MS,
@@ -118,6 +119,10 @@ const storedChoice = (): StoredHome => {
   return stored === 'cabin' || stored === 'reading-home' ? stored : null;
 };
 
+let reducedMotion: boolean | null = null;
+const reducedMotionAtFirst = () =>
+  (reducedMotion ??= window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
 const homeNow = (): Home | null => {
   if (late) return 'reading-home';
   if (canRun() === null) return null;
@@ -125,7 +130,7 @@ const homeNow = (): Home | null => {
     webgl: startable(),
     avif: decodesAvif() !== false,
     frameTestFailed: read(FRAME_TEST_KEY) === 'failed',
-    reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    reducedMotion: reducedMotionAtFirst(),
     choice: storedChoice(),
   });
 };
@@ -254,6 +259,7 @@ function CabinStage({ handoff }: { handoff: Handoff }) {
   useEffect(() => {
     let left = false;
     switchDomeLightsThrough((on) => scene.current?.setDomeLights(on));
+    pressPartsThrough((part) => scene.current?.pressPart(part));
     loadAmbientColour();
     const stopAmbient = ambientColour.subscribe(() => scene.current?.setAmbientColour(ambientColour.get()));
     const showLit = (light: CabinLight) => {
@@ -299,6 +305,7 @@ function CabinStage({ handoff }: { handoff: Handoff }) {
               setActed(true);
             },
             onAmbientPick: pickAmbientColour,
+            onParts: cabinParts.set,
           },
           {
             ...latest.current,
@@ -321,6 +328,7 @@ function CabinStage({ handoff }: { handoff: Handoff }) {
       scene.current = null;
       shownSection.set(null);
       switchDomeLightsThrough(null);
+      pressPartsThrough(null);
       stopAmbient();
     };
   }, [router]);
@@ -354,6 +362,7 @@ function CabinStage({ handoff }: { handoff: Handoff }) {
       switchThemeThrough(null);
       domeLightsStore.set(null);
       ambientPickable.set(false);
+      cabinParts.set(null);
     };
   }, [ready]);
 
