@@ -1,7 +1,7 @@
-import type { DomeLightsOn, DomeLightsReport } from './cabin-rules';
+import type { CabinLight, DomeLightsOn } from './cabin-rules';
 import { createSwitch, createValueStore } from './client-store';
 
-export const domeLights = createValueStore<DomeLightsReport | null>(null);
+export const cabinLight = createValueStore<CabinLight | null>(null);
 
 const domeLightsSwitch = createSwitch<DomeLightsOn>();
 

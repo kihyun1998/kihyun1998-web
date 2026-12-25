@@ -1,4 +1,4 @@
-import type { AmbientColour, Lighting } from './cabin-rules';
+import { AMBIENT_COLOURS, type AmbientColour, type Lighting } from './cabin-rules';
 import { HOME_LIMIT, HOME_SECTIONS, homeLinks, sectionTitle, type HomeSectionId } from './home';
 import { identityStatement, type Language } from './i18n';
 import { openSourceLede, openSourceRows, type OpenSourceRow } from './open-source';
@@ -69,7 +69,6 @@ export type ScreenState = {
 
 export type ScreenSettings = {
   open: boolean;
-  colours: readonly AmbientColour[];
   current: AmbientColour['id'];
 };
 
@@ -121,6 +120,8 @@ const ROW_HEIGHT = 130;
 const FIRST_ROW = 570;
 
 const STATUS_Y = 70;
+const TAB_TOP = 130;
+const TAB_HEIGHT = 92;
 const ICON_GAP = 40;
 const ICON_WIDTH = 100;
 const ICON_HEIGHT = 80;
@@ -172,12 +173,10 @@ function wrap(text: string, font: string, width: number, measure: Measure) {
   return lines;
 }
 
-export function layoutScreen(
-  state: ScreenState,
-  measure: Measure,
-  content: ScreenContent = screenContent(state.tab, state.language),
-): { ops: ScreenOp[]; zones: Zone[] } {
-  const palette = PALETTES[state.lighting];
+type Pen = ReturnType<typeof screenPen>;
+
+function screenPen(lighting: Lighting, measure: Measure) {
+  const palette = PALETTES[lighting];
   const ops: ScreenOp[] = [];
   const zones: Zone[] = [];
   const rect = (x: number, y: number, width: number, height: number, radius: number, color: string) =>
@@ -190,75 +189,95 @@ export function layoutScreen(
     color: string,
     align: Align = 'left',
   ) => ops.push({ type: 'text', text: value, x, y, font, color, align });
+  const pill = (x: number, y: number, width: number, height: number, look: { on: boolean; hot: boolean }) => {
+    if (look.on || look.hot) rect(x, y, width, height, height / 2, look.on ? ACCENT : palette.hot);
+    return look.on ? ON_ACCENT : palette.text;
+  };
+  return { palette, ops, zones, rect, text, pill, measure };
+}
 
-  rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0, palette.back);
-
-  text(state.time, PAD, STATUS_Y, STATUS_FONT, palette.muted);
-  const speed = `${Math.round(state.speed)} km/h`;
-  text(speed, SCREEN_WIDTH - PAD, STATUS_Y, STATUS_FONT, palette.muted, 'right');
-
+export function layoutScreen(
+  state: ScreenState,
+  measure: Measure,
+  content?: ScreenContent,
+): { ops: ScreenOp[]; zones: Zone[] } {
+  const pen = screenPen(state.lighting, measure);
   const night = state.lighting === 'night';
   const settingsOpen = night && state.settings.open;
-  if (night) {
-    const key = 'settings';
-    const speedRoom = Math.max(...WIDEST_SPEEDS.map((widest) => measure(widest, STATUS_FONT)));
-    const x1 = SCREEN_WIDTH - PAD - speedRoom - ICON_GAP;
-    const zone = { x0: x1 - ICON_WIDTH, y0: STATUS_Y - ICON_HEIGHT / 2, x1, y1: STATUS_Y + ICON_HEIGHT / 2 };
-    if (settingsOpen || state.hover === key) {
-      rect(zone.x0, zone.y0, ICON_WIDTH, ICON_HEIGHT, ICON_HEIGHT / 2, settingsOpen ? ACCENT : palette.hot);
-    }
-    const ink = settingsOpen ? ON_ACCENT : palette.text;
-    const left = zone.x0 + (ICON_WIDTH - SLIDER_LENGTH) / 2;
-    SLIDER_KNOBS.forEach((knob, index) => {
-      const y = STATUS_Y + (index - 1) * SLIDER_SPACING;
-      rect(left, y - 2, SLIDER_LENGTH, 4, 2, ink);
-      rect(left + knob - 7, y - 7, 14, 14, 7, ink);
-    });
-    zones.push({ kind: 'settings', key, ...zone });
-  }
 
-  let tabX = PAD;
+  pen.rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0, pen.palette.back);
+  layoutStatus(pen, state);
+  if (night) layoutSettingsIcon(pen, state.hover, settingsOpen);
+  layoutTabs(pen, state.hover, settingsOpen ? null : state.tab);
+  if (settingsOpen) layoutSettings(pen, state.hover, state.settings.current);
+  else layoutContent(pen, state.hover, content ?? screenContent(state.tab, state.language));
+
+  return { ops: pen.ops, zones: pen.zones };
+}
+
+function layoutStatus({ palette, text }: Pen, { time, speed }: ScreenState) {
+  text(time, PAD, STATUS_Y, STATUS_FONT, palette.muted);
+  text(`${Math.round(speed)} km/h`, SCREEN_WIDTH - PAD, STATUS_Y, STATUS_FONT, palette.muted, 'right');
+}
+
+function layoutSettingsIcon({ zones, rect, pill, measure }: Pen, hover: string | null, open: boolean) {
+  const key = 'settings';
+  const speedRoom = Math.max(...WIDEST_SPEEDS.map((widest) => measure(widest, STATUS_FONT)));
+  const x1 = SCREEN_WIDTH - PAD - speedRoom - ICON_GAP;
+  const zone = { x0: x1 - ICON_WIDTH, y0: STATUS_Y - ICON_HEIGHT / 2, x1, y1: STATUS_Y + ICON_HEIGHT / 2 };
+  const ink = pill(zone.x0, zone.y0, ICON_WIDTH, ICON_HEIGHT, { on: open, hot: hover === key });
+  const left = zone.x0 + (ICON_WIDTH - SLIDER_LENGTH) / 2;
+  SLIDER_KNOBS.forEach((knob, index) => {
+    const y = STATUS_Y + (index - 1) * SLIDER_SPACING;
+    rect(left, y - 2, SLIDER_LENGTH, 4, 2, ink);
+    rect(left + knob - 7, y - 7, 14, 14, 7, ink);
+  });
+  zones.push({ kind: 'settings', key, ...zone });
+}
+
+function layoutTabs({ zones, text, pill, measure }: Pen, hover: string | null, shown: HomeSectionId | null) {
+  let x = PAD;
   for (const { id, title } of HOME_SECTIONS) {
     const key = `tab:${id}`;
     const width = measure(title, TAB_FONT) + 64;
-    const open = id === state.tab && !settingsOpen;
-    if (open || state.hover === key) rect(tabX, 130, width, 92, 46, open ? ACCENT : palette.hot);
-    text(title, tabX + 32, 176, TAB_FONT, open ? ON_ACCENT : palette.text);
-    zones.push({ kind: 'tab', tab: id, key, x0: tabX, y0: 130, x1: tabX + width, y1: 222 });
-    tabX += width + 14;
+    const ink = pill(x, TAB_TOP, width, TAB_HEIGHT, { on: id === shown, hot: hover === key });
+    text(title, x + 32, TAB_TOP + TAB_HEIGHT / 2, TAB_FONT, ink);
+    zones.push({ kind: 'tab', tab: id, key, x0: x, y0: TAB_TOP, x1: x + width, y1: TAB_TOP + TAB_HEIGHT });
+    x += width + 14;
   }
+}
 
-  if (settingsOpen) {
-    text(SETTINGS_TITLE, PAD, 340, TITLE_FONT, palette.text);
-    text(AMBIENT_TITLE, PAD, 480, NAME_FONT, palette.text);
-    text(AMBIENT_LINE, PAD, 540, META_FONT, palette.muted);
-    state.settings.colours.forEach(({ id, name, hex }, index) => {
-      const key = `colour:${id}`;
-      const x = PAD + SWATCH_RING + index * (SWATCH_SIZE + SWATCH_GAP);
-      const current = id === state.settings.current;
-      if (current || state.hover === key) {
-        const outer = SWATCH_SIZE + SWATCH_RING * 2;
-        const inner = SWATCH_SIZE + SWATCH_RING;
-        rect(x - SWATCH_RING, SWATCH_TOP - SWATCH_RING, outer, outer, outer / 2, current ? palette.text : palette.muted);
-        rect(x - SWATCH_RING / 2, SWATCH_TOP - SWATCH_RING / 2, inner, inner, inner / 2, palette.back);
-      }
-      rect(x, SWATCH_TOP, SWATCH_SIZE, SWATCH_SIZE, SWATCH_SIZE / 2, hex);
-      const nameY = SWATCH_TOP + SWATCH_SIZE + 56;
-      const centre = x + SWATCH_SIZE / 2;
-      text(name, centre, nameY, current ? CURRENT_FONT : META_FONT, current ? palette.text : palette.muted, 'center');
-      zones.push({
-        kind: 'colour',
-        colour: id,
-        key,
-        x0: x - SWATCH_RING - 4,
-        y0: SWATCH_TOP - SWATCH_RING - 4,
-        x1: x + SWATCH_SIZE + SWATCH_RING + 4,
-        y1: nameY + 24,
-      });
+function layoutSettings({ palette, zones, rect, text }: Pen, hover: string | null, picked: AmbientColour['id']) {
+  text(SETTINGS_TITLE, PAD, 340, TITLE_FONT, palette.text);
+  text(AMBIENT_TITLE, PAD, 480, NAME_FONT, palette.text);
+  text(AMBIENT_LINE, PAD, 540, META_FONT, palette.muted);
+  AMBIENT_COLOURS.forEach(({ id, name, hex }, index) => {
+    const key = `colour:${id}`;
+    const x = PAD + SWATCH_RING + index * (SWATCH_SIZE + SWATCH_GAP);
+    const current = id === picked;
+    if (current || hover === key) {
+      const outer = SWATCH_SIZE + SWATCH_RING * 2;
+      const inner = SWATCH_SIZE + SWATCH_RING;
+      rect(x - SWATCH_RING, SWATCH_TOP - SWATCH_RING, outer, outer, outer / 2, current ? palette.text : palette.muted);
+      rect(x - SWATCH_RING / 2, SWATCH_TOP - SWATCH_RING / 2, inner, inner, inner / 2, palette.back);
+    }
+    rect(x, SWATCH_TOP, SWATCH_SIZE, SWATCH_SIZE, SWATCH_SIZE / 2, hex);
+    const nameY = SWATCH_TOP + SWATCH_SIZE + 56;
+    const centre = x + SWATCH_SIZE / 2;
+    text(name, centre, nameY, current ? CURRENT_FONT : META_FONT, current ? palette.text : palette.muted, 'center');
+    zones.push({
+      kind: 'colour',
+      colour: id,
+      key,
+      x0: x - SWATCH_RING - 4,
+      y0: SWATCH_TOP - SWATCH_RING - 4,
+      x1: x + SWATCH_SIZE + SWATCH_RING + 4,
+      y1: nameY + 24,
     });
-    return { ops, zones };
-  }
+  });
+}
 
+function layoutContent({ palette, zones, rect, text, measure }: Pen, hover: string | null, content: ScreenContent) {
   text(content.title, PAD, 340, TITLE_FONT, palette.text);
   if (content.lede) text(content.lede, PAD, 432, LEDE_FONT, palette.muted);
 
@@ -275,7 +294,7 @@ export function layoutScreen(
     const y = FIRST_ROW + (index % ROWS_PER_COLUMN) * ROW_HEIGHT;
     const key = `item:${item.href}`;
     const zone = { x0: x - 24, y0: y - 58, x1: x + columnWidth, y1: y + 58 };
-    const hot = state.hover === key;
+    const hot = hover === key;
     if (hot) rect(zone.x0, zone.y0, zone.x1 - zone.x0, zone.y1 - zone.y0, 20, palette.hot);
 
     const right = x + columnWidth - 20;
@@ -295,13 +314,11 @@ export function layoutScreen(
     const y = FIRST_ROW + ROWS_PER_COLUMN * ROW_HEIGHT + 30;
     const width = measure(SEE_ALL, SEE_ALL_FONT) + 48;
     const zone = { x0: PAD - 24, y0: y - 44, x1: PAD - 24 + width, y1: y + 44 };
-    const hot = state.hover === key;
+    const hot = hover === key;
     if (hot) rect(zone.x0, zone.y0, width, 88, 20, palette.hot);
     text(SEE_ALL, PAD, y, SEE_ALL_FONT, hot ? ACCENT : palette.muted);
     zones.push({ kind: 'item', href: content.seeAll, key, ...zone });
   }
-
-  return { ops, zones };
 }
 
 export function zoneAt(zones: Zone[], x: number, y: number): Zone | null {

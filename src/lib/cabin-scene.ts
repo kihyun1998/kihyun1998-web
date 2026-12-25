@@ -6,7 +6,6 @@ import { DRACOLoader, DRACO_GLTF_CONFIG } from 'three/addons/loaders/DRACOLoader
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import manifest from '../../public/cabin/manifest.json';
 import {
-  AMBIENT_COLOURS,
   CABIN_WINDOWS,
   DOME_LIGHTS,
   LAYERS,
@@ -597,23 +596,24 @@ function dressCabin(cabin: THREE.Object3D, screenTexture: THREE.Texture) {
 
 type Moving = { part: CabinPart; seconds: number; place: (at: number) => void; at: number };
 
-function movingParts(cabin: THREE.Object3D, screen: THREE.Mesh) {
-  const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
-  const meshes = new Map<THREE.Object3D, CabinPart>();
-  const meshNamed = (name: string) => {
-    const mesh = cabin.getObjectByName(name);
-    if (!(mesh instanceof THREE.Mesh)) throw new Error(`The cabin has no mesh named ${name}.`);
-    return mesh;
-  };
+type SetPressable = (mesh: THREE.Mesh, part: CabinPart) => void;
+
+function meshNamed(cabin: THREE.Object3D, name: string) {
+  const mesh = cabin.getObjectByName(name);
+  if (!(mesh instanceof THREE.Mesh)) throw new Error(`The cabin has no mesh named ${name}.`);
+  return mesh;
+}
+
+function sideWindows(cabin: THREE.Object3D, screen: THREE.Mesh, setPressable: SetPressable) {
   const pressArea = (mesh: THREE.Mesh, part: CabinPart) => {
     mesh.visible = false;
     cabin.add(mesh);
-    meshes.set(mesh, part);
+    setPressable(mesh, part);
   };
   const screenBox = new THREE.Box3().setFromObject(screen);
-  const windows = CABIN_WINDOWS.map((part): Moving => {
+  return CABIN_WINDOWS.map((part): Moving => {
     const { glass, side } = WINDOWS[part];
-    const pane = meshNamed(glass);
+    const pane = meshNamed(cabin, glass);
     pressArea(pane.clone(), part);
     const button = new THREE.Mesh(new THREE.PlaneGeometry(WINDOW_PRESS.width, WINDOW_PRESS.height));
     screenBox.getCenter(button.position);
@@ -628,9 +628,12 @@ function movingParts(cabin: THREE.Object3D, screen: THREE.Mesh) {
     };
     return { part, seconds: WINDOW_SECONDS, place, at: 0 };
   });
-  const visors = SUN_VISORS.map((part): Moving => {
-    const mesh = meshNamed(VISORS[part]);
-    meshes.set(mesh, part);
+}
+
+function sunVisors(cabin: THREE.Object3D, setPressable: SetPressable) {
+  return SUN_VISORS.map((part): Moving => {
+    const mesh = meshNamed(cabin, VISORS[part]);
+    setPressable(mesh, part);
     const stowed = mesh.quaternion.clone();
     const place = (at: number) => {
       mesh.quaternion.copy(stowed);
@@ -638,7 +641,13 @@ function movingParts(cabin: THREE.Object3D, screen: THREE.Mesh) {
     };
     return { part, seconds: VISOR_SECONDS, place, at: 0 };
   });
-  const moving = [...windows, ...visors];
+}
+
+function movingParts(cabin: THREE.Object3D, screen: THREE.Mesh) {
+  const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const meshes = new Map<THREE.Object3D, CabinPart>();
+  const setPressable: SetPressable = (mesh, part) => meshes.set(mesh, part);
+  const moving = [...sideWindows(cabin, screen, setPressable), ...sunVisors(cabin, setPressable)];
   const advance = (down: PartsDown, seconds: number) => {
     for (const each of moving) {
       const goal = down[each.part] ? 1 : 0;
@@ -1382,7 +1391,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
           language,
           lighting: drawing.light.lighting,
           hover,
-          settings: { open: settingsOpen, colours: AMBIENT_COLOURS, current: ambient.id },
+          settings: { open: settingsOpen, current: ambient.id },
         }),
         life,
         process.env.NODE_ENV !== 'production' ? (ms) => (paintCost = ms) : undefined,

@@ -25,7 +25,7 @@ const state = (over: Partial<ScreenState> = {}): ScreenState => ({
   language: 'en',
   lighting: 'day',
   hover: null,
-  settings: { open: false, colours: AMBIENT_COLOURS, current: 'purple' },
+  settings: { open: false, current: 'purple' },
   time: '09:41',
   speed: 50,
   ...over,
@@ -301,7 +301,6 @@ describe('the Cabin Screen settings page', () => {
   const night = (over: Partial<ScreenState> = {}) => state({ lighting: 'night', ...over });
   const page = (open: boolean, current: AmbientColour['id'] = 'purple'): ScreenState['settings'] => ({
     open,
-    colours: AMBIENT_COLOURS,
     current,
   });
   const kinds = (zones: Zone[], kind: Zone['kind']) => zones.filter((zone) => zone.kind === kind);
