@@ -213,6 +213,10 @@ export const CABIN_PARTS = [...CABIN_WINDOWS, ...SUN_VISORS] as const;
 
 export type CabinPart = (typeof CABIN_PARTS)[number];
 
+export function isCabinPart(on: Pressable | null): on is CabinPart {
+  return CABIN_PARTS.some((part) => part === on);
+}
+
 export type PartsDown = Record<CabinPart, boolean>;
 
 export const PARTS_AT_REST: PartsDown = {

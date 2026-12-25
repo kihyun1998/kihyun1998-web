@@ -14,6 +14,7 @@ import {
   fovFor,
   hasTurned,
   homeFor,
+  isCabinPart,
   isDrag,
   isNear,
   isTap,
@@ -124,6 +125,17 @@ describe('isTap', () => {
 
   it('rejects a press held longer than 400 ms', () => {
     expect(isTap(ending({ at: 1401 }))).toBe(false);
+  });
+});
+
+describe('isCabinPart', () => {
+  it('tells the side windows and sun visors from everything else a press can be on', () => {
+    for (const on of ['windowLeft', 'windowRight', 'visorLeft', 'visorRight'] as const) {
+      expect(isCabinPart(on)).toBe(true);
+    }
+    for (const on of ['screen', 'domeLeft', 'domeRight', null] as const) {
+      expect(isCabinPart(on)).toBe(false);
+    }
   });
 });
 

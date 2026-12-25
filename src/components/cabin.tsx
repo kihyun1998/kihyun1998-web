@@ -119,6 +119,10 @@ const storedChoice = (): StoredHome => {
   return stored === 'cabin' || stored === 'reading-home' ? stored : null;
 };
 
+let reducedMotion: boolean | null = null;
+const reducedMotionAtFirst = () =>
+  (reducedMotion ??= window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
 const homeNow = (): Home | null => {
   if (late) return 'reading-home';
   if (canRun() === null) return null;
@@ -126,7 +130,7 @@ const homeNow = (): Home | null => {
     webgl: startable(),
     avif: decodesAvif() !== false,
     frameTestFailed: read(FRAME_TEST_KEY) === 'failed',
-    reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    reducedMotion: reducedMotionAtFirst(),
     choice: storedChoice(),
   });
 };

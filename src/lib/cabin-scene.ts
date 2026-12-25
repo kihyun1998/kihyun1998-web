@@ -7,7 +7,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import manifest from '../../public/cabin/manifest.json';
 import {
   AMBIENT_COLOURS,
-  CABIN_PARTS,
   CABIN_WINDOWS,
   DOME_LIGHTS,
   LAYERS,
@@ -18,6 +17,7 @@ import {
   fitOrbit,
   fovFor,
   hasTurned,
+  isCabinPart,
   isDrag,
   isNear,
   isTap,
@@ -468,18 +468,15 @@ function cabinLight(shader: ShaderParts, layers: readonly LayerUniforms[]) {
 const MAP_LINE = '#include <map_fragment>';
 const BEGIN_VERTEX_LINE = '#include <begin_vertex>';
 type ShaderParts = { vertexShader: string; fragmentShader: string; uniforms: Record<string, { value: unknown }> };
-type ProjectedFrom = 'cabin' | 'part';
-const PROJECTED_BY: Record<ProjectedFrom, string> = { cabin: 'modelMatrix', part: 'mat4(1.0)' };
 const PROJECTED_VARYINGS = 'varying vec3 vProjectedPosition;\nvarying vec3 vProjectedNormal;';
 
-function projectedMap(shader: ShaderParts, repeat: number, from: ProjectedFrom) {
-  const place = PROJECTED_BY[from];
+function projectedMap(shader: ShaderParts, repeat: number) {
   shader.uniforms.projectedRepeat = { value: repeat };
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', `#include <common>\n${PROJECTED_VARYINGS}`)
     .replace(
       BEGIN_VERTEX_LINE,
-      `${BEGIN_VERTEX_LINE}\nvProjectedPosition = (${place} * vec4(position, 1.0)).xyz;\nvProjectedNormal = mat3(${place}) * normal;`,
+      `${BEGIN_VERTEX_LINE}\nvProjectedPosition = position;\nvProjectedNormal = normal;`,
     );
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', `#include <common>\n${PROJECTED_VARYINGS}\nuniform float projectedRepeat;`)
@@ -563,8 +560,6 @@ function cabinScreen(
   return { texture, paint, zones: () => zones };
 }
 
-const cabinPartNamed = (name: string | null) => CABIN_PARTS.find((part) => part === name);
-
 const domeLightNamed = (name: string) => DOME_LIGHTS.find((dome) => dome === name);
 
 function dressCabin(cabin: THREE.Object3D, screenTexture: THREE.Texture) {
@@ -605,7 +600,6 @@ type Moving = { part: CabinPart; seconds: number; place: (at: number) => void; a
 function movingParts(cabin: THREE.Object3D, screen: THREE.Mesh) {
   const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
   const meshes = new Map<THREE.Object3D, CabinPart>();
-  const materials = new Set<THREE.Material>();
   const meshNamed = (name: string) => {
     const mesh = cabin.getObjectByName(name);
     if (!(mesh instanceof THREE.Mesh)) throw new Error(`The cabin has no mesh named ${name}.`);
@@ -637,7 +631,6 @@ function movingParts(cabin: THREE.Object3D, screen: THREE.Mesh) {
   const visors = SUN_VISORS.map((part): Moving => {
     const mesh = meshNamed(VISORS[part]);
     meshes.set(mesh, part);
-    materials.add(mesh.material);
     const stowed = mesh.quaternion.clone();
     const place = (at: number) => {
       mesh.quaternion.copy(stowed);
@@ -662,7 +655,7 @@ function movingParts(cabin: THREE.Object3D, screen: THREE.Mesh) {
     });
     return ray.intersectObjects(solid, false).some(({ distance }) => distance < hit.distance);
   };
-  return { meshes, materials, advance, covered };
+  return { meshes, advance, covered };
 }
 
 type Fetch = { loaded: Promise<THREE.Texture>; leave: () => void; limited?: Promise<THREE.Texture> };
@@ -837,7 +830,6 @@ function cabinLighting(
 
 function surfaceTiles(
   lit: THREE.MeshStandardMaterial[],
-  moving: ReadonlySet<THREE.Material>,
   shade: (shader: ShaderParts) => void,
   load: LoadTexture,
   life: Life,
@@ -860,14 +852,13 @@ function surfaceTiles(
       .then((map) => {
         if (life.disposed) return;
         for (const material of materials) {
-          const from: ProjectedFrom = moving.has(material) ? 'part' : 'cabin';
           material.map = map;
           material.color.multiplyScalar(colorGain);
           material.onBeforeCompile = (shader) => {
             shade(shader);
-            projectedMap(shader, repeat, from);
+            projectedMap(shader, repeat);
           };
-          material.customProgramCacheKey = () => `cabin-light-projected-${from}`;
+          material.customProgramCacheKey = () => 'cabin-light-projected';
           material.needsUpdate = true;
         }
       })
@@ -1065,14 +1056,12 @@ function cabinInput(
       return;
     }
     act();
-    const part = cabinPartNamed(press.on);
-    if (part) {
-      on.pressPart(part);
+    if (isCabinPart(press.on)) {
+      on.pressPart(press.on);
       return;
     }
-    const dome = press.on && domeLightNamed(press.on);
-    if (dome) {
-      on.pressDome(dome);
+    if (press.on && press.on !== 'screen') {
+      on.pressDome(press.on);
       return;
     }
     if (zone?.kind === 'settings') {
@@ -1405,7 +1394,7 @@ export function mountCabin(container: HTMLElement, events: CabinEvents, from: Ca
         if (ready) events.onLit(which);
       });
       cabinScene.add(cabin);
-      surfaceTiles(dressed.lit, dressed.parts.materials, lights.shade, textures.load, life);
+      surfaceTiles(dressed.lit, lights.shade, textures.load, life);
       lights.light(firstDrawing);
       show.light = () => {
         const asked = light;
