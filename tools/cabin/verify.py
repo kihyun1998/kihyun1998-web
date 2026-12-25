@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import hashlib, json, os, re, struct, sys
-from lightmap_tags import TAGS
+from lightmap_tags import CURVES, ENCODINGS, TAGS
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DIR = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, '..', '..', 'public', 'cabin')
@@ -83,7 +83,8 @@ for tag, entry in manifest['lightmaps'].items():
     name = entry['file']; listed.add(name)
     data = versioned(name, f'light-{tag}', 'avif')
     check(isinstance(entry.get('scale'), (int, float)) and entry['scale'] > 0, f'manifest: lightmap {tag} has no positive scale')
-    check(entry.get('encoding') == 'srgb-thrice', f'manifest: lightmap {tag} has encoding {entry.get("encoding")!r}, expected srgb-thrice')
+    expected = ENCODINGS.get(CURVES.get(tag))
+    check(entry.get('encoding') == expected, f'manifest: lightmap {tag} has encoding {entry.get("encoding")!r}, expected {expected}')
     if data is None: continue
     check(len(data) <= MAX_LIGHTMAP_BYTES, f'{name}: {len(data)} bytes, over {MAX_LIGHTMAP_BYTES}')
     sizes[tag] = avif_size(data, name)

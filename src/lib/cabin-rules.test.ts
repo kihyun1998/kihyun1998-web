@@ -19,7 +19,7 @@ import {
   isNear,
   isTap,
   layersFor,
-  lightmapColorSpace,
+  lightmapDecoding,
   lightToDraw,
   orbitAnglesAt,
   partsAfterPress,
@@ -558,21 +558,22 @@ describe('fovFor', () => {
   });
 });
 
-describe('lightmapColorSpace', () => {
-  it('uploads a lightmap stored with the sRGB curve applied three times as an sRGB texture', () => {
-    expect(lightmapColorSpace('srgb-thrice')).toBe('srgb');
+describe('lightmapDecoding', () => {
+  it('leaves the shader one decode fewer than the times the sRGB curve was applied, the texture undoing the first', () => {
+    expect(lightmapDecoding('srgb-twice')).toEqual({ colorSpace: 'srgb', shaderDecodes: 1 });
+    expect(lightmapDecoding('srgb-thrice')).toEqual({ colorSpace: 'srgb', shaderDecodes: 2 });
   });
 
   it('refuses an encoding it does not know, or none', () => {
-    expect(() => lightmapColorSpace('srgb-twice')).toThrow(/"srgb-twice"/);
-    expect(() => lightmapColorSpace('srgb')).toThrow(/"srgb"/);
-    expect(() => lightmapColorSpace(undefined)).toThrow(/undefined/);
+    expect(() => lightmapDecoding('srgb')).toThrow(/"srgb"/);
+    expect(() => lightmapDecoding('toString')).toThrow(/"toString"/);
+    expect(() => lightmapDecoding(undefined)).toThrow(/undefined/);
   });
 
   it('knows the encoding of every lightmap in the committed manifest', () => {
     const entries = Object.values(manifest.lightmaps) as { encoding?: string }[];
     expect(entries.length).toBeGreaterThanOrEqual(2);
-    for (const entry of entries) expect(lightmapColorSpace(entry.encoding)).toBe('srgb');
+    for (const entry of entries) expect(() => lightmapDecoding(entry.encoding)).not.toThrow();
   });
 });
 

@@ -22,7 +22,7 @@ import {
   isTap,
   layersFor,
   lightToDraw,
-  lightmapColorSpace,
+  lightmapDecoding,
   orbitAnglesAt,
   partsAfterPress,
   stalledAsFailed,
@@ -45,6 +45,7 @@ import {
   type PartsDown,
   type Pressable,
   type PressPoint,
+  type LightmapDecoding,
 } from './cabin-rules';
 import {
   SCREEN_HEIGHT,
@@ -192,7 +193,7 @@ const LAMP_GLOW = '#ffd9a6';
 
 type LightmapEntry = { file: string; scale: number; encoding: string };
 const LIGHTMAPS: Record<LightmapTag, LightmapEntry> = manifest.lightmaps;
-type LoadedLightmap = { texture: THREE.Texture; scale: number };
+type LoadedLightmap = { texture: THREE.Texture; scale: number } & Pick<LightmapDecoding, 'shaderDecodes'>;
 type LoadedLightmaps = Partial<Record<LightmapTag, LoadedLightmap>>;
 
 const LAYER_STRENGTHS: Record<Layer, 'ambient' | 'domeLight'> = {
@@ -201,7 +202,7 @@ const LAYER_STRENGTHS: Record<Layer, 'ambient' | 'domeLight'> = {
   domeRight: 'domeLight',
 };
 
-const PIXEL_RATIOS = [1.5, 1.25, 1];
+const PIXEL_RATIOS = [2, 1.5, 1.25, 1];
 const STEP_DOWN_MS = 20;
 const FRAME_BUDGET_MS = 1000 / 30;
 const TEST_WARM_FRAMES = 3;
@@ -436,30 +437,43 @@ const ENVIRONMENT_DIFFUSE = 'iblIrradiance += getIBLIrradiance( geometryNormal )
 const LIGHTMAP_LIGHT = 'vec3 lightMapIrradiance = lightMapTexel.rgb * lightMapIntensity;';
 const LAYER_SLOTS = LAYERS.map((layer) => {
   const name = `cabin${layer[0].toUpperCase()}${layer.slice(1)}`;
-  return { layer, mapName: `${name}Map`, lightName: `${name}Light` };
+  return { layer, mapName: `${name}Map`, lightName: `${name}Light`, decodesName: `${name}Decodes` };
 });
 const CABIN_LIGHT_CHUNK = THREE.ShaderChunk.lights_fragment_maps
   .replace(ENVIRONMENT_DIFFUSE, '')
   .replace(
     LIGHTMAP_LIGHT,
-    `vec3 lightMapIrradiance = sRGBTransferEOTF( sRGBTransferEOTF( lightMapTexel ) ).rgb * lightMapIntensity${LAYER_SLOTS.map(
-      ({ mapName, lightName }) =>
-        `\n      + sRGBTransferEOTF( sRGBTransferEOTF( texture2D( ${mapName}, vLightMapUv ) ) ).rgb * ${lightName}`,
+    `vec3 lightMapIrradiance = cabinDecoded( lightMapTexel, cabinOwnDecodes ) * lightMapIntensity${LAYER_SLOTS.map(
+      ({ mapName, lightName, decodesName }) =>
+        `\n      + cabinDecoded( texture2D( ${mapName}, vLightMapUv ), ${decodesName} ) * ${lightName}`,
     ).join('')};`,
   );
-const CABIN_LIGHT_UNIFORMS = LAYER_SLOTS.map(
-  ({ mapName, lightName }) => `uniform sampler2D ${mapName};\nuniform vec3 ${lightName};\n`,
-).join('');
+const CABIN_LIGHT_PARS = `uniform int cabinOwnDecodes;
+${LAYER_SLOTS.map(
+  ({ mapName, lightName, decodesName }) =>
+    `uniform sampler2D ${mapName};\nuniform vec3 ${lightName};\nuniform int ${decodesName};\n`,
+).join('')}vec3 cabinDecoded( vec4 texel, int decodes ) {
+  vec4 once = sRGBTransferEOTF( texel );
+  return decodes == 2 ? sRGBTransferEOTF( once ).rgb : once.rgb;
+}
+`;
 
-type LayerUniforms = (typeof LAYER_SLOTS)[number] & { map: { value: THREE.Texture }; light: { value: THREE.Color } };
+type Decodes = { value: LightmapDecoding['shaderDecodes'] };
+type LayerUniforms = (typeof LAYER_SLOTS)[number] & {
+  map: { value: THREE.Texture };
+  light: { value: THREE.Color };
+  decodes: Decodes;
+};
 
-function cabinLight(shader: ShaderParts, layers: readonly LayerUniforms[]) {
-  for (const { mapName, map, lightName, light } of layers) {
+function cabinLight(shader: ShaderParts, ownDecodes: Decodes, layers: readonly LayerUniforms[]) {
+  shader.uniforms.cabinOwnDecodes = ownDecodes;
+  for (const { mapName, map, lightName, light, decodesName, decodes } of layers) {
     shader.uniforms[mapName] = map;
     shader.uniforms[lightName] = light;
+    shader.uniforms[decodesName] = decodes;
   }
   shader.fragmentShader =
-    CABIN_LIGHT_UNIFORMS + shader.fragmentShader.replace('#include <lights_fragment_maps>', CABIN_LIGHT_CHUNK);
+    CABIN_LIGHT_PARS + shader.fragmentShader.replace('#include <lights_fragment_maps>', CABIN_LIGHT_CHUNK);
 }
 
 // The lines in three.js's standard material shaders that apply the colour map
@@ -728,13 +742,15 @@ function textureLoader(renderer: THREE.WebGLRenderer, life: Life) {
 type LoadTexture = ReturnType<typeof textureLoader>['load'];
 
 function lightmapLoader(load: LoadTexture) {
-  const lightmap = (tag: LightmapTag): Promise<LoadedLightmap> => {
+  const lightmap = async (tag: LightmapTag): Promise<LoadedLightmap> => {
     const entry = LIGHTMAPS[tag];
-    return load(entry.file, (light) => {
+    const { colorSpace, shaderDecodes } = lightmapDecoding(entry.encoding);
+    const texture = await load(entry.file, (light) => {
       light.flipY = false;
       light.channel = 1;
-      light.colorSpace = lightmapColorSpace(entry.encoding);
-    }).then((texture) => ({ texture, scale: entry.scale }));
+      light.colorSpace = colorSpace;
+    });
+    return { texture, scale: entry.scale, shaderDecodes };
   };
   const kept = (tags: LightmapTag[]): Promise<LoadedLightmaps> =>
     Promise.all(
@@ -770,7 +786,9 @@ function cabinLighting(
     ...slot,
     map: { value: noLight },
     light: { value: new THREE.Color(0, 0, 0) },
+    decodes: { value: 1 },
   }));
+  const ownDecodes: Decodes = { value: 1 };
   const colours: Record<Layer, THREE.Color> = {
     ambient: new THREE.Color(ambient),
     domeLeft: new THREE.Color(DOME_GLOW),
@@ -778,7 +796,7 @@ function cabinLighting(
   };
   const levels: Record<Layer, number> = { ambient: 0, domeLeft: 0, domeRight: 0 };
   const shine = ({ layer, light }: LayerUniforms) => light.value.copy(colours[layer]).multiplyScalar(levels[layer]);
-  const shade = (shader: ShaderParts) => cabinLight(shader, layers);
+  const shade = (shader: ShaderParts) => cabinLight(shader, ownDecodes, layers);
   const glows: Glow[] = [];
   for (const material of lit) {
     const dome = domeLightNamed(material.name);
@@ -810,6 +828,7 @@ function cabinLighting(
       captureReflection();
       cabinScene.environmentIntensity = look.reflection;
     }
+    ownDecodes.value = maps.own.shaderDecodes;
     for (const material of lit) {
       material.lightMap = maps.own.texture;
       material.lightMapIntensity = strength(maps.own);
@@ -817,6 +836,7 @@ function cabinLighting(
     for (const slot of layers) {
       const loaded = maps.layers[slot.layer];
       slot.map.value = loaded?.texture ?? noLight;
+      slot.decodes.value = loaded?.shaderDecodes ?? 1;
       levels[slot.layer] = loaded ? look[LAYER_STRENGTHS[slot.layer]] * strength(loaded) : 0;
       shine(slot);
     }
