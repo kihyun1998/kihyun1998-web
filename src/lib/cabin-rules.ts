@@ -165,8 +165,11 @@ export function fovFor(aspect: number, fov: number, minAcross: number): number {
   return Math.max(fov, needed);
 }
 
-export function lightmapColorSpace(encoding: string | undefined): 'srgb' {
-  if (encoding === 'srgb-thrice') return 'srgb';
+export type LightmapDecoding = { colorSpace: 'srgb'; shaderDecodes: 1 | 2 };
+
+export function lightmapDecoding(encoding: string | undefined): LightmapDecoding {
+  if (encoding === 'srgb-twice') return { colorSpace: 'srgb', shaderDecodes: 1 };
+  if (encoding === 'srgb-thrice') return { colorSpace: 'srgb', shaderDecodes: 2 };
   throw new Error(`The Cabin does not know the lightmap encoding ${JSON.stringify(encoding)}.`);
 }
 

@@ -142,12 +142,13 @@ Reads `cabin.glb`, the denoised lightmaps and the surface tiles from `out/`, and
 
 - `cabin.<hash>.glb`: the scene with Draco mesh compression. The page needs three.js's `DRACOLoader`.
 - `light-<tag>.<hash>.avif`: each lightmap's linear light divided by `scale`, with the sRGB
-  curve applied three times, in 8 bits (the manifest's `encoding`, `srgb-thrice`), as AVIF at quality 90. The page loads it as an sRGB texture
-  with `flipY = false` on UV channel 1, decodes the sampled value from sRGB twice more in the shader, and multiplies
-  the lightmap intensity by `scale`. At night it adds the ambient layer, decoded the same way, times its `scale`, the
+  curve applied three times, or twice for the day (`CURVES` in `lightmap_tags.py`), in 8 bits (the manifest's `encoding`,
+  `srgb-thrice` or `srgb-twice`), as AVIF at quality 80. The page loads it as an sRGB texture
+  with `flipY = false` on UV channel 1, decodes the sampled value from sRGB in the shader as many times more as are left (twice, or once for the day), and multiplies
+  the lightmap intensity by `scale`. At night it adds the ambient layer, decoded by its own `encoding`, times its `scale`, the
   night's level, the ambient strength and the ambient colour the visitor picks (`AMBIENT_COLOURS` in `src/lib/cabin-rules.ts`); while a
   dome light is on, by day or by night, it adds that light's layer the same way, times the lighting's level, the dome
-  strength and the dome colour (`DOME_GLOW`). Why three times: `docs/map/home-room.md`, "The lightmaps hold linear light"; why AVIF: "The lightmap goes to what the seat sees".
+  strength and the dome colour (`DOME_GLOW`). Why three times: `docs/map/home-room.md`, "The lightmaps hold linear light"; why twice by day and why quality 80: "The size and frame budgets"; why AVIF: "The lightmap goes to what the seat sees".
 - `tex-<kind>.<hash>.avif`: each surface tile, as AVIF at quality 80. The page loads it as an sRGB texture and draws it
   projected along the three world axes, `1 / tile` tiles to a metre (the GLB has no texture UVs), on the materials
   `surfaces` names, their base colour divided by the tile's `mean`.
@@ -167,6 +168,6 @@ Checks the assets in `directory` (`public/cabin/` by default), and exits non-zer
 that every file there is the one the manifest names, that each name matches its content, that
 the GLB is Draco-compressed with a `Cabin` mesh and `SeatBackLeft`, `SeatBackRight`, `VisorLeft` and `VisorRight` meshes
 carrying lightmap UVs, a separate `Screen` mesh and separate `GlassLeft` and `GlassRight` objects, that the lightmaps are the ones `lightmap_tags.py` lists, all
-AVIF of the same size, with `srgb-thrice` named as each one's encoding in the manifest, and that each surface
+AVIF of the same size, with the encoding `lightmap_tags.py` gives each one named in the manifest, and that each surface
 tile is AVIF with a positive tile size and a mean in (0, 1], is used by some surface, and that every surface is a
 material of the GLB and names a listed tile. Then commit `tools/cabin/` and `public/cabin/` together.

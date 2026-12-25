@@ -2,12 +2,12 @@ import bpy, sys, os, json, hashlib, glob
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
-from lightmap_tags import TAGS
+from lightmap_tags import CURVES, ENCODINGS, TAGS
 
 SRC = os.environ.get('CABIN_OUT') or os.path.join(HERE, 'out')
 DST = os.path.join(HERE, '..', '..', 'public', 'cabin')
 args = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
-QUALITY = int(args[0]) if args else 90
+QUALITY = int(args[0]) if args else 80
 TEXTURE_QUALITY = int(args[1]) if len(args) > 1 else 80
 os.makedirs(DST, exist_ok=True)
 
@@ -25,10 +25,12 @@ def lightmap(tag):
     px = np.empty(w * h * 4, dtype=np.float32); src.pixels.foreach_get(px); rgb = px.reshape(h, w, 4)[:, :, :3]
     scale = float(np.ceil(rgb.max() * 4) / 4)
     out = bpy.data.images.new(f'light-{tag}', w, h, alpha=False); out.colorspace_settings.name = 'Non-Color'
-    buf = np.ones((h, w, 4), dtype=np.float32); buf[:, :, :3] = np.clip(srgb(srgb(srgb(rgb / scale))), 0, 1)
+    coded = rgb / scale
+    for _ in range(CURVES[tag]): coded = srgb(coded)
+    buf = np.ones((h, w, 4), dtype=np.float32); buf[:, :, :3] = np.clip(coded, 0, 1)
     out.pixels.foreach_set(buf.ravel())
     tmp = os.path.join(DST, f'.light-{tag}.avif'); out.filepath_raw = tmp; out.file_format = 'AVIF'; out.save(quality=QUALITY)
-    return {'file': publish(tmp, f'light-{tag}', 'avif'), 'scale': scale, 'encoding': 'srgb-thrice'}
+    return {'file': publish(tmp, f'light-{tag}', 'avif'), 'scale': scale, 'encoding': ENCODINGS[CURVES[tag]]}
 
 def linear(x): return np.where(x <= 0.04045, x / 12.92, np.power((x + 0.055) / 1.055, 2.4))
 
